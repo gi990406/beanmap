@@ -1,0 +1,14 @@
+{
+  "id": "/",
+  "name": "BEANMAP — 카페와 원두를 함께 찾다",
+  "short_name": "BEANMAP",
+  "description": "내 취향의 카페와 그곳의 원두를 함께 찾는 커피 지도",
+  "lang": "ko-KR",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4efe6",
+  "theme_color": "#f4efe6",
+  "icons": [
+    { "src": "/beanmap-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

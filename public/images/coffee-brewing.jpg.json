@@ -1,0 +1,6 @@
+{
+  "asset": "coffee-brewing.jpg",
+  "provenance": "Generated with the built-in image_gen tool as synthetic example imagery for the BEANMAP customer frontend.",
+  "source": "/Users/kiuk/.codex/generated_images/01a22d12-ab07-7ce1-a9e2-eeb30872405b/exec-77452ff1-fd39-4f40-96ba-94c8782081b9.png",
+  "prompt": "Use case: photorealistic-natural\nAsset type: coffee bean product photo for a mobile coffee marketplace\nPrimary request: An editorial close-up of freshly roasted specialty coffee beans beside a simple hand grinder and a ceramic pour-over cup on a small roastery counter.\nScene/backdrop: A generic independent Korean roastery workbench, no identifiable business.\nStyle/medium: Natural product photography with realistic coffee texture and materials.\nComposition/framing: Landscape 3:2 frame, beans and cup clearly visible, room for a mobile card crop, no text in the image.\nLighting/mood: Soft side window light, tactile but clean.\nColor palette: Espresso brown, oat cream, muted olive green, warm wood.\nMaterials/textures: Roasted coffee beans, unglazed ceramic, brushed metal, cotton towel, natural wood.\nConstraints: No people, no readable labels, no logos, no watermark. Synthetic example imagery, not a real product or roastery."
+}

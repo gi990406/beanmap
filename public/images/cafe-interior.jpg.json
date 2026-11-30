@@ -1,0 +1,6 @@
+{
+  "asset": "cafe-interior.jpg",
+  "provenance": "Generated with the built-in image_gen tool as synthetic example imagery for the BEANMAP customer frontend.",
+  "source": "/Users/kiuk/.codex/generated_images/01a22d12-ab07-7ce1-a9e2-eeb30872405b/exec-d08c0927-5eab-4acd-9404-0c8e4f700aec.png",
+  "prompt": "Use case: photorealistic-natural\nAsset type: cafe photo for a mobile cafe discovery app\nPrimary request: A high-quality editorial photograph of an independent Korean neighborhood cafe interior with a welcoming work table, visible coffee counter, and honest everyday details.\nScene/backdrop: A quiet contemporary cafe in Korea, no identifiable location.\nStyle/medium: Natural editorial photography, realistic lens and materials.\nComposition/framing: Landscape 3:2 frame, room interior readable at mobile-card crop, table and counter both visible, no text in the image.\nLighting/mood: Soft late-morning window light, calm and lived-in.\nColor palette: Espresso brown, oat cream, muted olive green, natural wood.\nMaterials/textures: Wood, stone, ceramic, cotton; natural grain and gentle contrast.\nConstraints: No people, no readable signage, no logos, no watermark. Synthetic example imagery, not a real business."
+}
