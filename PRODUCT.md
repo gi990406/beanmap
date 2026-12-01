@@ -8,12 +8,13 @@ web
 
 ## Stack
 
-React + Vite, selected by the user for the mobile-first responsive web/PWA frontend. Backend and external service integrations remain undecided.
+React + Vite customer, cafe-owner, and platform-admin surfaces. Kakao Maps JavaScript SDK supplies browser maps and cafe place search. A Node.js HTTP API and MySQL database run with Docker Compose. Payment gateway and shipping integrations remain undecided.
 
 ## Users
 
 - Korean coffee consumers, including cafe explorers, specialty coffee enthusiasts, home brewers, people looking for a place to work or study, and travelers.
-- Independent cafes and roasteries that list their venues and sell coffee beans. Partner and platform-admin experiences are separate from the current customer frontend.
+- Cafe owners who claim a Kakao place, then maintain their own cafe profile, hours, tags, beans, and cafe-to-bean links.
+- Platform administrators who review cafe claims and publication, manage owner and customer accounts, moderate cafe and bean data, and inspect payment records.
 
 ## Product Purpose
 
@@ -27,18 +28,22 @@ A Korean coffee O2O service connecting cafe, bean, visit, and taste information 
 
 - Mobile-first responsive web/PWA is the initial customer channel; native Android and iOS apps are a later expansion.
 - The customer journey is cafe search → cafe detail → crowd/waiting information → visit or queue → beans used by the cafe → purchase.
+- Customer, cafe-owner, and platform-admin capabilities are separated by role. Owners can edit only cafes with an active approved membership; platform admins manage member accounts, claims, publication, catalog relationships, and payment records.
+- Cafe profile and bean content is manually entered by owners. Kakao Places is the source of place identity, address, phone, coordinates, and map links.
 - The product plan names five customer navigation items: Home, Cafe Search, Bean Market, Reservation/Waiting, and My Page. Coffee Life is reached from Home and My Page.
 - Partner tools are optional for crowd exceptions and waiting operations; cafes are not expected to continuously enter seat or crowd updates.
 
 ## Capabilities and Constraints
 
-- The initial customer experience covers account entry, regional/map cafe discovery, cafe details, cafe-to-bean links, bean/product search, cart and checkout entry points, order/shipping history, verified crowd information, customer crowd reports, optional waiting, notifications, and favorites.
+- The initial customer experience covers regional/map cafe discovery, cafe details, approved cafe-to-bean links, owner-entered bean search, a local cart, and favorites. Account entry, orders, shipping, crowd reports, notifications, and live waiting are not connected yet.
+- Cafe discovery uses Kakao Maps JavaScript SDK and its Places keyword search. A browser JavaScript key and registered SDK domains are required; Kakao supplies cafe name, category, address, phone, coordinates, and map links. Opening hours, crowd status, and a cafe's bean link require BEANMAP data and remain unavailable for Kakao-only results.
 - Mobile bottom navigation uses Home / Cafe Search / Bean Market / Reservation / My Page.
 - Planned follow-up capabilities include timed reservations, taste-based recommendations, and subscriptions. Later expansion includes cafe diaries, community, advanced crowd prediction, POS/IoT integrations, and native apps.
 - Crowd status is categorical (available, moderate, busy, or unavailable), includes source and update time, distinguishes recent reports from time-pattern estimates, and must not promise an exact number of seats. Label measured status only when supported by verified measurement. When data is insufficient, stale, or unavailable, show that clearly.
 - Waiting is available only at participating venues that can operate a queue. Do not offer remote registration when the venue has disabled or cannot manage waiting. Estimated wait time is shown only when there is enough history to support it.
-- The attached plan's example products, prices, targets, schedules, and KPI values are hypotheses or illustrative data, not confirmed live offerings or operating results. Label demonstration content and synthetic data in the frontend.
-- Legal duties, final pricing, launch region, partner terms, payment/shipping providers, and external API availability remain open decisions.
+- The attached plan's example products, prices, targets, schedules, and KPI values are hypotheses or illustrative data, not confirmed live offerings or operating results. Do not seed synthetic cafes or products in production data.
+- Payment history can be stored and reviewed only after a payment provider supplies verified transactions. The admin can add notes but cannot capture, cancel, or refund payments until a PG integration exists.
+- Legal duties, final pricing, launch region, partner terms, Kakao key/domain and quota setup, and payment/shipping providers remain open decisions.
 
 ## Brand Commitments
 
@@ -49,7 +54,7 @@ A Korean coffee O2O service connecting cafe, bean, visit, and taste information 
 
 - Product plan: `/Users/kiuk/Downloads/BEANMAP_서비스_기획서_v1.1.pdf`. The document explicitly identifies its prices, schedules, KPIs, and product examples as unverified hypotheses or illustrative content.
 - Brand assets in the project root: `beanmap-logo.svg`, `beanmap-mark.svg`, `beanmap-logo-reversed.svg`, `beanmap-logo.png`, `beanmap-mark.png`, `beanmap-logo-lockup.png`, and preview variants.
-- No live cafe, merchant, product, customer, review, crowd, or order data is provided.
+- No live merchant, product, customer, review, crowd, payment, or order data is provided. Cafe place details are retrieved from Kakao at runtime when a JavaScript key is configured. Owner-authored content starts empty in MySQL and is published only after admin review.
 
 ## Product Principles
 
