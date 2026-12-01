@@ -85,7 +85,9 @@ components:
   map-pin:
     backgroundColor: "{colors.roast}"
     textColor: "#FFFFFF"
-    rounded: "50% 50% 50% 5px"
+    rounded: "9px 9px 9px 2px"
+    maxWidth: "180px"
+    padding: "7px 10px"
     width: "31px"
     height: "31px"
 ---
@@ -96,15 +98,15 @@ components:
 
 **Creative North Star: "The Neighborhood Coffee Atlas"** — a documentation synthesis of the agreed map/list-to-bean journey, not a user-provided brand line.
 
-BEANMAP keeps cafe discovery familiar: a visitor can search by area, switch between map and list, compare plain-language crowd status, then follow a cafe result to its beans. The selected pin, cafe result, and linked bean remain part of one interaction. The visual system uses the supplied coffee-pin mark and palette, Korean sans-serif typography, clear labels, and moderate information density.
+BEANMAP keeps cafe discovery familiar: a visitor can search Kakao places by area, switch between map and list, then open a cafe result. A linked bean appears when BEANMAP has a real catalog relationship for that cafe. The visual system uses the supplied coffee-pin mark and palette, Korean sans-serif typography, clear labels, and moderate information density.
 
-Warm cream and paper surfaces carry the browsing experience. Espresso provides strong text and primary actions; roast colors identify coffee details, and forest marks selection and active navigation. Cafe, distance, crowd, bean, price, and location content in this build is illustrative. The interface does not claim live availability or exact seat counts.
+Warm cream and paper surfaces carry the browsing experience. Espresso provides strong text and primary actions; roast colors identify coffee details, and forest marks selection and active navigation. Cafe names, categories, addresses, coordinates, and map links in Cafe Search come from Kakao Places when a JavaScript key is configured. Opening hours, crowd, BEANMAP bean links, and commerce data remain unavailable or illustrative. The interface does not claim live availability or exact seat counts.
 
 **Key Characteristics:**
-- Familiar map and list controls, with a linked bean directly inside each cafe result.
+- Familiar Kakao map and list controls, with a BEANMAP bean link only when one is associated with the selected cafe.
 - Plain-language crowd status shown with a source and freshness line.
 - Warm, restrained surfaces with forest selection states.
-- Sample labels for illustrative cafes, distances, locations, crowd data, and prices.
+- Clear source labels for Kakao place data and sample labels for illustrative crowd, bean, and price details.
 - Responsive web/PWA structure with five mobile tabs.
 
 ## Colors
@@ -145,9 +147,9 @@ The supplied espresso, roast, cream, and forest colors lead; quiet paper and pag
 
 ## Layout
 
-The desktop shell is capped at 1260px and pairs a left navigation rail with a centered content column. Cafe discovery uses a map preview above list results and a two-part map view with a selected-cafe panel and result rows. At widths up to 760px the rail becomes a fixed five-tab bottom navigation. The 380px breakpoint reduces the map preview and result density so the first cafe and linked-bean pair fit in a 320×740 first view. Map/list controls stay available at every width.
+The desktop shell is capped at 1260px and pairs a left navigation rail with a centered content column. Cafe discovery uses a map preview above list results and a two-part map view with a selected-cafe panel and result rows. At widths up to 760px the rail becomes a fixed five-tab bottom navigation. The 380px breakpoint reduces the map preview and result density so the first cafe result fits in a 320×740 first view. Map/list controls stay available at every width.
 
-Spacing is built from compact 4–8px groups, 12–16px control and card insets, and larger section gaps. Cafe results use a two-column image and information layout; the paired bean row sits directly below the cafe details. Search, filter, view-switch, source, and result labels remain in the natural reading order.
+Spacing is built from compact 4–8px groups, 12–16px control and card insets, and larger section gaps. Sample cafe results use a two-column image and information layout; Kakao results use a location-category block instead of invented imagery. A verified bean row sits directly below cafe details when one is available. Search, filter, view-switch, source, and result labels remain in the natural reading order.
 
 ## Elevation & Depth
 
@@ -155,12 +157,12 @@ Depth is a hybrid of warm tonal surfaces, fine borders, and selective soft shado
 
 ### Shadow Vocabulary
 - **Shared ambient surface** (`0 12px 30px rgba(53, 39, 31, .09)`): Region menu.
-- **Map pin** (`0 3px 9px rgba(47, 38, 29, .25)`): Pins over the illustrative map.
+- **Map pin** (`0 3px 9px rgba(47, 38, 29, .25)`): Cafe labels over the Kakao map.
 - **Toast** (`0 8px 20px rgba(42, 32, 24, .2)`): Temporary feedback above the fixed navigation.
 
 ## Shapes
 
-Cards use 12–16px corners; controls use 8–12px corners, and filter chips use a full pill radius. Dividers are thin and warm. Map pins retain the brand's teardrop silhouette, while cafe images and linked-bean rows use modest rounded corners.
+Cards use 12–16px corners; controls use 8–12px corners, and filter chips use a full pill radius. Dividers are thin and warm. Map labels use a compact rounded shape, while cafe images and linked-bean rows use modest rounded corners.
 
 ## Components
 
@@ -189,17 +191,17 @@ Cards use 12–16px corners; controls use 8–12px corners, and filter chips use
 - **Style:** Desktop uses a left rail. Mobile uses five fixed tabs for Home, Cafe Search, Bean Market, Reservation/Waiting, and My Page. Forest marks the active item.
 
 ### Cafe and Bean Result
-- Cafe image and facts share a two-column row. The bean title, its relationship to the cafe, and a direct open action sit together below the cafe information.
-- Selecting a map pin highlights the matching cafe and bean, updates the map selection panel, and scrolls the corresponding list result into view. Reduced-motion preferences switch the scroll to an instant state change.
+- Cafe image or location-category block and facts share a two-column row. A verified bean title and direct open action sit below the cafe information when a catalog link exists.
+- Selecting a map label highlights the matching cafe, updates the map selection panel, and scrolls the corresponding list result into view. Reduced-motion preferences switch the scroll to an instant state change.
 
 ### Map Pin
-- The brand-colored pin uses a teardrop silhouette and a short transform/background transition. Its selected state uses forest, matching the selected result.
+- The cafe label uses the roast surface and a short transform/background transition. Its selected state uses forest, matching the selected result.
 
 ## Do's and Don'ts
 
 ### Do:
 - **Do** keep map and list switching visible and familiar on phone layouts.
-- **Do** keep a cafe's linked bean beside its cafe result.
+- **Do** show a cafe's linked bean beside its result when a verified catalog relationship exists.
 - **Do** show source and freshness for crowd status, including pattern-based and no-report states.
 - **Do** mark illustrative locations, distances, crowd data, products, and prices as examples.
 - **Do** respect reduced-motion preferences for selection and scrolling.

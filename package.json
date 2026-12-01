@@ -4,11 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
+    "api": "node server/index.js",
+    "dev": "vite --host localhost",
     "build": "vite build",
-    "preview": "vite preview --host 127.0.0.1"
+    "preview": "vite preview --host localhost"
   },
   "dependencies": {
+    "mysql2": "^3.26.0",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
