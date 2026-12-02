@@ -482,7 +482,17 @@ function loginRateLimit(req, email, failed = false) {
 async function registerUser({ email, password, name, role = "customer" }, connection = pool) {
   const normalizedEmail = normalizeEmail(email);
   const displayName = requiredText(name, "이름", 120);
-  if (typeof password !== "string" || password.length < 12 || password.length > 200) {
+  if (typeof password !== "string") {
+    throw new HttpError(400, "비밀번호를 확인해 주세요.");
+  }
+  if (role === "owner") {
+    if (password.length < 8 || password.length > 12) {
+      throw new HttpError(400, "비밀번호는 8~12자로 입력해 주세요.");
+    }
+    if (!/[\p{P}\p{S}]/u.test(password)) {
+      throw new HttpError(400, "특수문자를 1개 이상 포함해 주세요.");
+    }
+  } else if (password.length < 12 || password.length > 200) {
     throw new HttpError(400, "비밀번호는 12자 이상 입력해 주세요.");
   }
   const passwordHash = await passwordDigest(password);
@@ -1344,7 +1354,6 @@ async function ensureAdmin() {
   const loginId = normalizeAdminId(process.env.ADMIN_ID);
   const email = normalizeEmail(process.env.ADMIN_EMAIL);
   const password = process.env.ADMIN_PASSWORD || "";
-  if (password.length < 12) throw new Error("ADMIN_PASSWORD must be at least 12 characters.");
   const [rows] = await pool.execute("SELECT id, role FROM users WHERE email = ? LIMIT 1", [email]);
   if (rows[0]) {
     if (rows[0].role !== "admin") throw new Error("ADMIN_EMAIL already belongs to a non-admin account.");
