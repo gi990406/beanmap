@@ -852,17 +852,25 @@ function toHoursText(value) {
 function OwnerCafeEditor({ cafe, onSaved, onManageBeans }) {
   const profile = cafe.pendingProfileChange || cafe;
   const canManage = cafe.membershipStatus === "active";
+  const multiplierId = useId();
   const [intro, setIntro] = useState(profile.description || "");
   const [hours, setHours] = useState(toHoursText(profile.openingHours));
   const [tags, setTags] = useState((profile.tags || []).join(", "));
+  const [tableCount, setTableCount] = useState(cafe.tableCount ?? "");
+  const [crowdMultiplier, setCrowdMultiplier] = useState(String(cafe.crowdMultiplier || 2));
   const [busy, setBusy] = useState(false);
+  const [crowdBusy, setCrowdBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [crowdError, setCrowdError] = useState("");
+  const [crowdNotice, setCrowdNotice] = useState("");
   useEffect(() => {
     const currentProfile = cafe.pendingProfileChange || cafe;
     setIntro(currentProfile.description || "");
     setHours(toHoursText(currentProfile.openingHours));
     setTags((currentProfile.tags || []).join(", "));
+    setTableCount(cafe.tableCount ?? "");
+    setCrowdMultiplier(String(cafe.crowdMultiplier || 2));
   }, [cafe.id, cafe.updatedAt, cafe.pendingProfileChange?.id, cafe.pendingProfileChange?.updatedAt]);
 
   async function save(event) {
@@ -878,10 +886,36 @@ function OwnerCafeEditor({ cafe, onSaved, onManageBeans }) {
     finally { setBusy(false); }
   }
 
+  async function saveCrowdSettings(event) {
+    event.preventDefault();
+    setCrowdBusy(true);
+    setCrowdError("");
+    setCrowdNotice("");
+    try {
+      await apiRequest(`/owner/cafes/${cafe.id}/crowd-settings`, {
+        method: "PATCH",
+        body: { tableCount: tableCount.trim() ? Number(tableCount) : null, crowdMultiplier: Number(crowdMultiplier) },
+      });
+      setCrowdNotice("혼잡도 기준을 저장했어요. 고객 화면에 바로 적용돼요.");
+      onSaved();
+    } catch (requestError) { setCrowdError(requestError.message); }
+    finally { setCrowdBusy(false); }
+  }
+
   return <div className="ops-owner-editor">
     <div className="ops-detail-head"><div><h2>{cafe.name}</h2><p>{cafe.category || "카카오 장소"} · {cafe.address}</p></div><Badge status={cafe.membershipStatus} /></div>
     <div className="ops-owner-status"><Badge status={cafe.status} /><span>{canManage ? cafe.pendingProfileChange ? "정보 변경 요청을 검토 중이에요. 승인 전까지 현재 공개 정보가 유지돼요." : cafe.status === "published" ? "카페가 고객 화면에 공개돼요." : "점주 승인은 완료됐어요. 카페 공개 검토를 기다리고 있어요." : "관리자 승인 후 카페 정보와 원두를 관리할 수 있어요."}</span></div>
     <div className="ops-facts ops-owner-facts"><div><span>장소 주소</span><strong>{cafe.roadAddress || cafe.address || "미등록"}</strong></div><div><span>전화번호</span><strong>{cafe.phone || "미등록"}</strong></div><div><span>장소 ID</span><strong>{cafe.kakaoPlaceId}</strong></div>{cafe.placeUrl && <div><span>위치 확인</span><strong><a href={cafe.placeUrl} target="_blank" rel="noreferrer">지도에서 열기</a></strong></div>}</div>
+    <form className="ops-detail-section ops-crowd-settings" onSubmit={saveCrowdSettings}>
+      <div className="ops-section-heading"><h3>혼잡도 표시 기준</h3><span>저장 후 바로 적용</span></div>
+      <p>테이블 수를 입력하면 최근 30분 제보 수가 테이블당 기준 인원에 도달할 때 혼잡으로 표시해요. 비워두면 최근 제보의 다수 의견을 따릅니다.</p>
+      <div className="ops-crowd-fields">
+        <Field label="카페 테이블 수" type="number" value={tableCount} onChange={(event) => setTableCount(event.target.value)} min={1} max={1000} placeholder="예: 12" hint="선택 입력 · 1~1,000개" disabled={!canManage} />
+        <label className="ops-field" htmlFor={multiplierId}><span>테이블당 기준 인원</span><select id={multiplierId} className="ops-crowd-select" value={crowdMultiplier} onChange={(event) => setCrowdMultiplier(event.target.value)} disabled={!canManage}><option value="2">테이블 수 × 2명</option><option value="4">테이블 수 × 4명</option></select><small>예: 테이블 12개 × 2명 = 현장 제보 24명부터 혼잡</small></label>
+      </div>
+      <ErrorLine error={crowdError} />{crowdNotice && <p className="ops-form-success" role="status">{crowdNotice}</p>}
+      <div className="ops-action-row"><button className="ops-button-primary" disabled={crowdBusy || !canManage}>{crowdBusy ? "저장 중…" : "혼잡도 기준 저장"}</button></div>
+    </form>
     <form className="ops-owner-form" onSubmit={save}><div className="ops-section-heading"><h3>카페 소개</h3><span>{cafe.pendingProfileChange ? "변경 검토 대기" : "점주가 입력하는 정보"}</span></div>
       <Field label="카페 소개" value={intro} onChange={(event) => setIntro(event.target.value)} type="textarea" rows={4} placeholder="카페의 분위기와 커피를 소개해 주세요." disabled={!canManage} />
       <Field label="영업 시간" value={hours} onChange={(event) => setHours(event.target.value)} type="textarea" rows={3} placeholder="예: 매일 10:00–20:00 · 매주 월요일 휴무" hint="휴무일과 브레이크 타임도 함께 적어 주세요." disabled={!canManage} />

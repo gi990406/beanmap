@@ -44,7 +44,7 @@ export function isFranchiseCafe(placeName) {
 let kakaoMapsPromise;
 
 export function loadKakaoMaps(apiKey = kakaoMapKey) {
-  if (!apiKey) return Promise.reject(new Error("카카오 지도 JavaScript 키가 설정되지 않았어요."));
+  if (!apiKey) return Promise.reject(new Error("장소 검색 키가 설정되지 않았어요."));
   if (window.kakao?.maps?.services) return Promise.resolve(window.kakao);
   if (kakaoMapsPromise) return kakaoMapsPromise;
 
@@ -56,13 +56,13 @@ export function loadKakaoMaps(apiKey = kakaoMapKey) {
     const timeout = window.setTimeout(() => {
       kakaoMapsPromise = undefined;
       script.remove();
-      reject(new Error("카카오 지도 응답이 늦어지고 있어요. 키와 허용 도메인, 네트워크 연결을 확인해 주세요."));
+      reject(new Error("장소 검색 응답이 늦어지고 있어요. 검색 키와 허용 도메인, 네트워크 연결을 확인해 주세요."));
     }, 15000);
     script.onload = () => {
       if (!window.kakao?.maps?.load) {
         window.clearTimeout(timeout);
         kakaoMapsPromise = undefined;
-        reject(new Error("카카오 지도 SDK를 초기화하지 못했어요."));
+        reject(new Error("장소 검색 서비스를 초기화하지 못했어요."));
         return;
       }
       window.kakao.maps.load(() => {
@@ -74,7 +74,7 @@ export function loadKakaoMaps(apiKey = kakaoMapKey) {
       window.clearTimeout(timeout);
       kakaoMapsPromise = undefined;
       script.remove();
-      reject(new Error("카카오 지도 SDK를 불러오지 못했어요."));
+      reject(new Error("장소 검색 서비스를 불러오지 못했어요."));
     };
     document.head.appendChild(script);
   });

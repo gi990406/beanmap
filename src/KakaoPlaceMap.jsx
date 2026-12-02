@@ -50,9 +50,8 @@ export default function KakaoPlaceMap({ cafe }) {
     };
   }, [latitude, longitude, hasPosition]);
 
-  return <span className="kakao-place-map" role="img" aria-label={`${cafe.name} 카카오맵 위치`}>
+  return <span className="kakao-place-map" role="img" aria-label={`${cafe.name} 위치 지도`}>
     <span ref={containerRef} className="kakao-place-map-canvas" aria-hidden="true" />
-    {!mapReady && <span className="place-map-fallback" aria-hidden="true"><svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="2.5" /></svg><small>{cafe.category || "카카오 장소"}</small></span>}
-    <span className="place-map-stamp" aria-hidden="true">Kakao Map</span>
+    {!mapReady && <span className="place-map-fallback" aria-hidden="true"><svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="2.5" /></svg><small>{cafe.category || "카페"}</small></span>}
   </span>;
 }
