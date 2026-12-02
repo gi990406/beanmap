@@ -127,18 +127,17 @@ export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = 
     };
   }, [cafes, selectedId, mapsApi, mapInstance]);
 
-  return <div className={`map-scene${expanded ? " expanded" : ""}`} role="region" aria-label="카카오 지도와 카페 위치">
+  return <div className={`map-scene${expanded ? " expanded" : ""}`} role="region" aria-label="주변 카페 지도">
     <div ref={containerRef} className="map-canvas" aria-hidden={status !== "ready"} />
     {status !== "ready" && <div className="map-state" role="status">
       <span className="map-state-icon"><Icon name="map" size={24} /></span>
-      {status === "unconfigured" ? <><strong>카카오 지도를 연결해 주세요</strong><span>설정한 JavaScript 키로 실제 지도와 카페 검색을 시작할 수 있어요.</span></> : null}
-      {status === "loading" ? <><strong>카카오 지도를 불러오는 중이에요</strong><span>잠시만 기다려 주세요.</span></> : null}
+      {status === "unconfigured" ? <><strong>지도를 연결해 주세요</strong><span>지도 설정을 완료하면 주변 카페를 찾을 수 있어요.</span></> : null}
+      {status === "loading" ? <><strong>지도를 불러오는 중이에요</strong><span>잠시만 기다려 주세요.</span></> : null}
       {status === "error" ? <><strong>지도를 불러오지 못했어요</strong><span>JavaScript 키와 등록된 도메인, 네트워크 연결을 확인해 주세요.</span><button type="button" className="button-secondary" onClick={() => setRetryCount((count) => count + 1)}>다시 불러오기</button></> : null}
     </div>}
     {expanded && status === "ready" && <button type="button" className="map-search-here" onClick={() => {
       const center = mapRef.current?.getCenter();
       if (center) onSearchHere?.({ latitude: center.getLat(), longitude: center.getLng() });
     }}><Icon name="search" size={15} />현재 지도에서 검색</button>}
-    {status === "ready" && <div className="map-stamp"><Icon name="pin" size={13} />카카오맵 장소 정보</div>}
   </div>;
 }

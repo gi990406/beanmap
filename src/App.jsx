@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import KakaoMapScene from "./KakaoMapScene.jsx";
 import KakaoPlaceMap from "./KakaoPlaceMap.jsx";
 import { useKakaoCafeSearch } from "./useKakaoCafeSearch.js";
+import { useCrowdReports } from "./useCrowdReports.js";
+import { useCrowdPresence } from "./useCrowdPresence.js";
 import { apiRequest } from "./api.js";
 import BusinessOps from "./BusinessOps.jsx";
 
@@ -59,6 +61,218 @@ function readSavedValue(key, fallback) {
   }
 }
 
+const crowdLabels = { calm: "여유", moderate: "보통", busy: "혼잡" };
+const crowdReportRadiusMeters = 100;
+const crowdLocationAccuracyMeters = 50;
+
+function metersBetween(first, second) {
+  const radians = (degrees) => degrees * Math.PI / 180;
+  const latitudeDelta = radians(second.latitude - first.latitude);
+  const longitudeDelta = radians(second.longitude - first.longitude);
+  const firstLatitude = radians(first.latitude);
+  const secondLatitude = radians(second.latitude);
+  const haversine = Math.sin(latitudeDelta / 2) ** 2
+    + Math.cos(firstLatitude) * Math.cos(secondLatitude) * Math.sin(longitudeDelta / 2) ** 2;
+  return 6_371_000 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
+}
+
+function getVerifiedCafeLocation(cafe) {
+  if (!navigator.geolocation) return Promise.reject(new Error("이 브라우저에서는 현재 위치를 확인할 수 없어요."));
+  const placeLocation = { latitude: Number(cafe.latitude), longitude: Number(cafe.longitude) };
+  if (!Number.isFinite(placeLocation.latitude) || !Number.isFinite(placeLocation.longitude)) {
+    return Promise.reject(new Error("카페 위치 정보가 없어 현장 제보를 확인할 수 없어요."));
+  }
+
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      const location = { latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy };
+      if (!Number.isFinite(location.accuracy) || location.accuracy > crowdLocationAccuracyMeters) {
+        reject(new Error("정확한 위치를 확인하지 못했어요. 위치 서비스를 켜고 다시 시도해 주세요."));
+        return;
+      }
+      if (metersBetween(location, placeLocation) > crowdReportRadiusMeters) {
+        reject(new Error("카페에서 100m 안에 있을 때만 혼잡도를 제보할 수 있어요."));
+        return;
+      }
+      resolve(location);
+    }, (error) => {
+      if (error.code === error.PERMISSION_DENIED) reject(new Error("현장 제보를 하려면 브라우저 위치 권한을 허용해 주세요."));
+      else if (error.code === error.TIMEOUT) reject(new Error("위치 확인 시간이 지났어요. 다시 시도해 주세요."));
+      else reject(new Error("현재 위치를 확인하지 못했어요. 위치 서비스를 켜고 다시 시도해 주세요."));
+    }, { enableHighAccuracy: true, maximumAge: 0, timeout: 15_000 });
+  });
+}
+
+function relativeReportTime(value) {
+  const timestamp = new Date(value).getTime();
+  if (!Number.isFinite(timestamp)) return "시간 확인 필요";
+  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
+  return minutes === 0 ? "방금" : `${minutes}분 전`;
+}
+
+function CrowdStatus({ crowd, loading, error, compact = false }) {
+  const tone = crowd?.level || "unknown";
+  const hasReports = Number(crowd?.reportCount || 0) > 0;
+  const hasPresence = Number(crowd?.presenceCount || 0) > 0;
+  const statusLabel = crowd?.level ? crowdLabels[crowd.level] || "확인 필요"
+    : hasPresence ? "위치 신호 수집 중"
+      : error ? "확인 불가" : loading ? "확인 중" : "정보 없음";
+  const source = crowd?.source === "reports" ? crowd.thresholdReached
+    ? `최근 30분 현장 제보 ${crowd.reportCount}건 · 혼잡 기준 도달`
+    : `최근 30분 현장 제보 ${crowd.reportCount}건`
+    : crowd?.source === "presence" ? crowd.presenceThresholdReached
+      ? `최근 90초 주변 위치 신호 ${crowd.presenceCount}대 · 혼잡 기준 도달 · 추정`
+      : `최근 90초 주변 위치 신호 ${crowd.presenceCount}대 · 참고용 추정`
+      : crowd ? "최근 제보나 위치 기반 신호가 없어요."
+    : error ? "혼잡도 정보를 불러오지 못했어요."
+      : loading ? "혼잡도 정보를 확인하고 있어요."
+        : "최근 제보나 위치 기반 신호가 없어요.";
+  const freshnessAt = crowd?.source === "presence" ? crowd.presenceUpdatedAt : crowd?.updatedAt;
+  return <div className={`crowd-status ${tone}${compact ? " compact" : ""}`}>
+    <span className="crowd-dot" aria-hidden="true" />
+    <strong>{statusLabel}</strong>
+    <span className="crowd-meta">
+      <span>{source}</span>
+      {crowd?.busyThreshold && (crowd.source === "presence"
+        ? <small>혼잡 추정 기준 {crowd.tableCount}개 × {crowd.crowdMultiplier}대 = {crowd.busyThreshold}대</small>
+        : <small>혼잡 기준 {crowd.tableCount}개 × {crowd.crowdMultiplier}명 = {crowd.busyThreshold}명</small>)}
+      {freshnessAt && <small>{hasReports ? "최근 제보 · " : "최근 신호 · "}{relativeReportTime(freshnessAt)}</small>}
+    </span>
+  </div>;
+}
+
+function CrowdPresenceControl({ presence }) {
+  const statusCopy = {
+    starting: "기기 위치를 확인하고 있어요.",
+    searching: "카페 근처의 위치 신호를 찾고 있어요.",
+    tracking: "가까운 카페의 익명 위치 신호를 반영 중이에요.",
+    paused: "화면이 보이지 않아 위치 확인을 잠시 멈췄어요.",
+    error: presence.error || "기기 위치를 확인하지 못했어요.",
+  };
+  const statusMessage = presence.error || statusCopy[presence.status] || "위치 추정이 켜져 있어요.";
+  return <section className="presence-control" aria-label="위치 기반 혼잡도 추정">
+    <div className="presence-control-copy">
+      <strong>주변 위치로 혼잡도 추정</strong>
+      <p>직접 켜면 브라우저가 위치 권한을 물어요. 화면이 보일 때만 위치를 쓰고, 좌표는 기기 안에서 가까운 카페와 대조해 카페 ID와 위치 정확도만 전송해요. 신호는 서버 메모리에 최대 90초만 남아요.</p>
+    </div>
+    <button type="button" className="presence-toggle" onClick={presence.enabled ? presence.disable : presence.enable} aria-pressed={presence.enabled}>
+      {presence.enabled ? "위치 추정 끄기" : "위치 추정 켜기"}
+    </button>
+    {presence.enabled && <p className={`presence-state${presence.status === "error" || presence.error ? " error" : ""}`} role="status">{statusMessage}</p>}
+  </section>;
+}
+
+function CrowdReportControl({ cafe, onReport, onRequireLogin, compact = false }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [loginRequired, setLoginRequired] = useState(false);
+  const [accessState, setAccessState] = useState("idle");
+  const [locationState, setLocationState] = useState("idle");
+  const placeId = cafe.kakaoId || cafe.kakaoPlaceId;
+  const placeIdRef = useRef(placeId);
+  placeIdRef.current = placeId;
+  const options = [
+    ["calm", "여유로워요"],
+    ["moderate", "보통이에요"],
+    ["busy", "붐벼요"],
+  ];
+
+  useEffect(() => {
+    setOpen(false);
+    setAccessState("idle");
+    setLocationState("idle");
+    setMessage("");
+    setLoginRequired(false);
+  }, [placeId]);
+
+  async function checkLocation() {
+    const checkedPlaceId = placeId;
+    setLocationState("checking");
+    setMessage("");
+    try {
+      await getVerifiedCafeLocation(cafe);
+      if (placeIdRef.current !== checkedPlaceId) return;
+      setLocationState("verified");
+    } catch (error) {
+      if (placeIdRef.current !== checkedPlaceId) return;
+      setLocationState("error");
+      setMessage(error.message);
+    }
+  }
+
+  async function startReporting() {
+    const checkedPlaceId = placeId;
+    setOpen(true);
+    setAccessState("checking");
+    setLocationState("idle");
+    setMessage("");
+    setLoginRequired(false);
+    try {
+      const { user } = await apiRequest("/auth/me");
+      if (placeIdRef.current !== checkedPlaceId) return;
+      if (user?.role !== "customer") {
+        setAccessState("login");
+        setLoginRequired(true);
+        setMessage("로그인한 일반 회원만 혼잡도를 제보할 수 있어요.");
+        return;
+      }
+      setAccessState("ready");
+    } catch (error) {
+      if (placeIdRef.current !== checkedPlaceId) return;
+      setAccessState("error");
+      setMessage(error.message || "회원 정보를 확인하지 못했어요. 다시 시도해 주세요.");
+    }
+  }
+
+  async function submit(level) {
+    const submittedPlaceId = placeId;
+    setBusy(true);
+    setMessage("");
+    setLoginRequired(false);
+    try {
+      const location = await getVerifiedCafeLocation(cafe);
+      if (placeIdRef.current !== submittedPlaceId) return;
+      setLocationState("verified");
+      await onReport(submittedPlaceId, level, location, { latitude: Number(cafe.latitude), longitude: Number(cafe.longitude) });
+      if (placeIdRef.current !== submittedPlaceId) return;
+      setOpen(false);
+      setMessage("제보를 반영했어요. 10분 뒤 다시 제보할 수 있어요.");
+    } catch (error) {
+      if (placeIdRef.current !== submittedPlaceId) return;
+      if (error.message.includes("위치") || error.message.includes("카페에서") || error.message.includes("브라우저")) setLocationState("error");
+      if (error.message === "먼저 로그인해 주세요.") {
+        setAccessState("login");
+        setLoginRequired(true);
+        setMessage("로그인한 일반 회원만 혼잡도를 제보할 수 있어요.");
+      } else {
+        setMessage(error.message || "제보를 저장하지 못했어요.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className={`crowd-report-control${compact ? " compact" : ""}`}>
+    <button type="button" className="crowd-report-toggle" onClick={() => {
+      if (open) { setOpen(false); setMessage(""); }
+      else { void startReporting(); }
+    }} aria-expanded={open}>
+      {open ? "닫기" : "혼잡도 제보"}
+    </button>
+    {open && <div className="crowd-report-options" role="group" aria-label={`${cafe.name} 현재 혼잡도`} aria-busy={busy || accessState === "checking" || locationState === "checking"}>
+      <span role="status" aria-live="polite">{loginRequired ? "일반 회원으로 로그인하면 제보할 수 있어요" : accessState === "checking" ? "회원 상태를 확인하고 있어요…" : accessState === "error" ? "회원 확인을 다시 시도해 주세요" : locationState === "verified" ? "현재 카페 현장으로 확인됐어요" : locationState === "checking" ? "카페 현장인지 확인하고 있어요…" : "현재 위치를 확인하면 제보할 수 있어요"}</span>
+      {accessState === "ready" && locationState === "verified"
+        ? <div>{options.map(([level, label]) => <button type="button" key={level} onClick={() => submit(level)} disabled={busy}>{busy ? "전송 중…" : label}</button>)}</div>
+        : accessState === "ready" && <button type="button" className="crowd-location-check" onClick={() => void checkLocation()} disabled={locationState === "checking"}>{locationState === "checking" ? "위치 확인 중…" : locationState === "error" ? "현재 위치 다시 확인" : "현재 위치 확인"}</button>}
+      {accessState === "error" && <button type="button" className="crowd-location-check" onClick={() => void startReporting()}>회원 확인 다시 시도</button>}
+      <small>카페 100m 이내, 위치 정확도 50m 이내에서만 제보할 수 있어요. 좌표는 현장 확인에만 사용하고 저장하지 않아요.</small>
+    </div>}
+    {message && <p className="crowd-report-message" role="status">{message}</p>}
+    {loginRequired && <button type="button" className="crowd-login-link" onClick={onRequireLogin}>계정 확인하기</button>}
+  </div>;
+}
+
 function toCustomerCafe(cafe) {
   return {
     id: `kakao-${cafe.kakaoPlaceId}`,
@@ -90,7 +304,7 @@ function displayHours(hours) {
   return "영업 시간을 등록하지 않았어요.";
 }
 
-function CafeCard({ cafe, bean, onOpen, onOpenBean, isFavorite, onFavorite, isSelected }) {
+function CafeCard({ cafe, bean, crowd, crowdLoading, crowdError, onReport, onRequireLogin, onOpen, onOpenBean, isFavorite, onFavorite, isSelected }) {
   const tags = cafe.beanmapProfile?.tags || [];
   return <article id={"cafe-result-" + cafe.id} className={"cafe-row" + (isSelected ? " selected" : "")} aria-current={isSelected ? "true" : undefined}>
     <button className="cafe-image-button" onClick={() => onOpen(cafe)} aria-label={cafe.name + " 상세 보기"}>
@@ -98,11 +312,12 @@ function CafeCard({ cafe, bean, onOpen, onOpenBean, isFavorite, onFavorite, isSe
     </button>
     <div className="cafe-copy">
       <div className="cafe-title-line">
-        <div><div className="cafe-meta-line"><span className="district-label">{cafe.category}</span><span>{cafe.distance ? `거리 ${cafe.distance}` : "카카오 장소"}</span></div><h3><button className="text-link" onClick={() => onOpen(cafe)}>{cafe.name}</button></h3></div>
+        <div><div className="cafe-meta-line"><span className="district-label">{cafe.category}</span><span>{cafe.distance ? `거리 ${cafe.distance}` : "주변 장소"}</span></div><h3><button className="text-link" onClick={() => onOpen(cafe)}>{cafe.name}</button></h3></div>
         <button className={"icon-button favorite-button" + (isFavorite ? " selected" : "")} onClick={() => onFavorite(cafe.id, cafe)} aria-label={isFavorite ? "찜 해제" : "카페 찜하기"} aria-pressed={isFavorite}><Icon name="heart" size={19} /></button>
       </div>
       <p className="cafe-subtitle">{cafe.subtitle || cafe.category}</p>
       {tags.length > 0 && <div className="tag-row">{tags.slice(0, 2).map((tag) => <span className="tag" key={tag}>{tag}</span>)}</div>}
+      <div className="crowd-card-row"><CrowdStatus crowd={crowd} loading={crowdLoading} error={crowdError} compact /><CrowdReportControl cafe={cafe} onReport={onReport} onRequireLogin={onRequireLogin} compact /></div>
       {bean && <div className="bean-link-row">
         <button className="bean-thumb" onClick={() => onOpenBean(bean)} aria-label={bean.name + " 원두 보기"}>{bean.image ? <img src={bean.image} alt="" /> : <Icon name="bean" size={18} />}</button>
         <button className="bean-link-copy" onClick={() => onOpenBean(bean)}>
@@ -243,6 +458,13 @@ function CustomerApp() {
 
   const currentBean = page?.type === "bean" ? page.data : null;
   const currentCafe = page?.type === "cafe" ? page.data : null;
+  const crowdTargets = useMemo(() => [
+    ...(currentCafe ? [currentCafe] : []),
+    ...visibleCafes,
+    ...cafes.map(toCustomerCafe),
+  ], [currentCafe, visibleCafes, cafes]);
+  const crowd = useCrowdReports(crowdTargets);
+  const crowdPresence = useCrowdPresence(crowdTargets);
   return <div className="app-shell">
     <header className="topbar">
       <div className="topbar-inner">
@@ -258,10 +480,10 @@ function CustomerApp() {
     <div className="desktop-frame">
       <aside className="side-nav" aria-label="주 메뉴"><img className="side-mark" src="/beanmap-mark.svg" alt="" />{navItems.map((item) => <button key={item.id} className={activeTab === item.id && !page ? "active" : ""} onClick={() => goTab(item.id)}><Icon name={item.icon} size={20} /><span>{item.label}</span></button>)}<div className="side-note"><Icon name="coffee" size={17} /><span>한 잔의 취향,<br />한 곳의 발견</span></div></aside>
       <main id="main-content" className="main-content">
-        {page?.type === "cafe" && <CafeDetail cafe={currentCafe} beans={currentCafe.beans || []} favorite={favorites.includes(currentCafe.id)} onBack={closePage} onFavorite={() => toggleFavorite(currentCafe.id, currentCafe)} onOpenBean={(bean) => openPage("bean", bean)} />}
+        {page?.type === "cafe" && <CafeDetail cafe={currentCafe} beans={currentCafe.beans || []} crowd={crowd.crowds[currentCafe.kakaoId || currentCafe.kakaoPlaceId]} crowdLoading={crowd.loadState === "loading"} crowdError={crowd.loadError} onReport={crowd.submitReport} onRequireLogin={() => goTab("my")} favorite={favorites.includes(currentCafe.id)} onBack={closePage} onFavorite={() => toggleFavorite(currentCafe.id, currentCafe)} onOpenBean={(bean) => openPage("bean", bean)} />}
         {page?.type === "bean" && <BeanDetail bean={currentBean} cafes={(currentBean.cafes || []).map((cafe) => toCustomerCafe({ ...cafe, beans: [currentBean] }))} onBack={closePage} onAdd={() => addToCart(currentBean)} onOpenCafe={(cafe) => openPage("cafe", cafe)} />}
         {page?.type === "cart" && <CartPage lines={cartLines} onBack={closePage} onQuantity={changeQuantity} onBrowse={() => goTab("beans")} total={cartTotal} />}
-        {!page && activeTab === "explore" && <ExplorePage region={region} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} viewMode={viewMode} setViewMode={setViewMode} cafes={visibleCafes} selectedCafe={selectedCafe} setSelectedCafe={setSelectedCafe} onOpenCafe={(cafe) => openPage("cafe", cafe)} onOpenBean={(bean) => openPage("bean", bean)} favorites={favorites} onFavorite={toggleFavorite} searchState={cafeSearch.status} searchError={cafeSearch.error} profileError={cafeSearch.profileError} searchConfigured={cafeSearch.configured} onRetrySearch={cafeSearch.retry} onLoadMore={cafeSearch.loadMore} hasMore={cafeSearch.hasMore} onSearchHere={setSearchCenter} />}
+        {!page && activeTab === "explore" && <ExplorePage region={region} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} viewMode={viewMode} setViewMode={setViewMode} cafes={visibleCafes} selectedCafe={selectedCafe} setSelectedCafe={setSelectedCafe} onOpenCafe={(cafe) => openPage("cafe", cafe)} onOpenBean={(bean) => openPage("bean", bean)} favorites={favorites} onFavorite={toggleFavorite} crowds={crowd.crowds} crowdLoading={crowd.loadState === "loading"} crowdError={crowd.loadError} onReport={crowd.submitReport} onRequireLogin={() => goTab("my")} searchState={cafeSearch.status} searchError={cafeSearch.error} profileError={cafeSearch.profileError} searchConfigured={cafeSearch.configured} onRetrySearch={cafeSearch.retry} onLoadMore={cafeSearch.loadMore} hasMore={cafeSearch.hasMore} onSearchHere={setSearchCenter} crowdPresence={crowdPresence} />}
         {!page && activeTab === "home" && <HomePage cafes={cafes.map(toCustomerCafe)} beans={beans} state={catalogState} error={catalogError} onRetry={() => setCatalogRetry((count) => count + 1)} onGoExplore={() => goTab("explore")} onGoBeans={() => goTab("beans")} onOpenCafe={(cafe) => openPage("cafe", cafe)} onOpenBean={(bean) => openPage("bean", bean)} />}
         {!page && activeTab === "beans" && <BeansPage beans={visibleBeans} query={beanQuery} setQuery={setBeanQuery} cart={cart} state={catalogState} error={catalogError} onRetry={() => setCatalogRetry((count) => count + 1)} onOpenBean={(bean) => openPage("bean", bean)} onAdd={addToCart} />}
         {!page && activeTab === "waiting" && <WaitingPage region={region} onExplore={() => goTab("explore")} />}
@@ -271,7 +493,7 @@ function CustomerApp() {
 
     {!page && <nav className="bottom-nav" aria-label="하단 메뉴">{navItems.map((item) => <button key={item.id} className={activeTab === item.id ? "active" : ""} onClick={() => goTab(item.id)} aria-current={activeTab === item.id ? "page" : undefined}><Icon name={item.icon} size={21} /><span>{item.label}</span></button>)}</nav>}
     {toast && <div className="toast" role="status"><span className="toast-check">✓</span>{toast}</div>}
-    <footer className="global-disclaimer">{!cafeSearch.configured && !page && activeTab === "explore" ? "카카오 지도 키를 설정하면 실제 카페 장소를 검색할 수 있어요." : page?.type === "cafe" || (!page && activeTab === "explore") ? "장소 정보는 카카오에서, 카페 소개와 원두 정보는 사장님이 등록한 내용을 보여드려요." : "원두 정보는 점주가 입력한 실제 등록 정보입니다. 주문과 결제는 아직 연결되지 않았어요."}</footer>
+    <footer className="global-disclaimer">{!cafeSearch.configured && !page && activeTab === "explore" ? "장소 검색 설정을 연결하면 주변 카페를 찾을 수 있어요." : page?.type === "cafe" || (!page && activeTab === "explore") ? "장소 정보와 점주 공개 정보를 구분해 보여드려요." : "원두 정보는 점주가 입력한 실제 등록 정보입니다. 주문과 결제는 아직 연결되지 않았어요."}</footer>
   </div>;
 }
 
@@ -283,7 +505,7 @@ function SearchField({ value, onChange, placeholder, label = "검색", id }) {
   return <div className="search-field"><Icon name="search" size={20} /><label className="sr-only" htmlFor={id}>{label}</label><input id={id} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} /><button type="button" className={value ? "clear-search visible" : "clear-search"} onClick={() => onChange("")} aria-label="검색어 지우기"><Icon name="close" size={16} /></button></div>;
 }
 
-function ExplorePage({ region, query, setQuery, filter, setFilter, viewMode, setViewMode, cafes, selectedCafe, setSelectedCafe, onOpenCafe, onOpenBean, favorites, onFavorite, searchState, searchError, profileError, searchConfigured, onRetrySearch, onLoadMore, hasMore, onSearchHere }) {
+function ExplorePage({ region, query, setQuery, filter, setFilter, viewMode, setViewMode, cafes, selectedCafe, setSelectedCafe, onOpenCafe, onOpenBean, favorites, onFavorite, crowds, crowdLoading, crowdError, onReport, onRequireLogin, searchState, searchError, profileError, searchConfigured, onRetrySearch, onLoadMore, hasMore, onSearchHere, crowdPresence }) {
   const selected = cafes.find((item) => item.id === selectedCafe?.id) || cafes[0] || null;
   const selectCafe = (cafe, scrollToResult = false) => {
     setSelectedCafe(cafe);
@@ -293,29 +515,30 @@ function ExplorePage({ region, query, setQuery, filter, setFilter, viewMode, set
     }
   };
   const emptyCopy = searchState === "unconfigured"
-    ? ["카카오 지도 키를 연결해 주세요", ".env.local에 VITE_KAKAO_MAP_KEY를 설정하면 실제 카페 검색을 시작할 수 있어요."]
+    ? ["장소 검색을 연결해 주세요", "검색 설정을 연결하면 주변 카페를 찾을 수 있어요."]
     : ["조건에 맞는 카페가 없어요", "지역이나 검색어를 바꿔 다시 찾아보세요."];
   const resultMessage = searchState === "loading" ? "카페 장소를 찾고 있어요…"
     : searchState === "unconfigured" ? "지도 설정이 필요해요"
       : searchState === "error" ? "검색을 완료하지 못했어요"
-        : `${cafes.length}곳 · 카카오 장소 검색 결과`;
+        : `${cafes.length}곳 · 장소 검색 결과`;
 
   return <section className="explore-page">
-    <div className="page-heading explore-heading"><div><h1>카페와 원두를<br className="mobile-break" /> 함께 찾아요</h1><p>지금 가고 싶은 곳에서, 다음 한 잔까지</p></div><span className={searchConfigured ? "provider-pill" : "sample-pill"}>{searchConfigured ? "Kakao Map" : "지도 연결 필요"}</span></div>
+    <div className="page-heading explore-heading"><div><h1>카페와 원두를<br className="mobile-break" /> 함께 찾아요</h1><p>지금 가고 싶은 곳에서, 다음 한 잔까지</p></div></div>
     <SearchField id="cafe-search" value={query} onChange={setQuery} label="카페나 지역 검색" placeholder="카페명, 지역명, 메뉴를 검색해 보세요" />
     <div className="explore-controls"><div className="filter-scroll" role="group" aria-label="카페 검색어">{["전체", "로스터리", "디저트", "브런치"].map((item) => <button className={filter === item ? "filter-chip active" : "filter-chip"} key={item} onClick={() => setFilter(item)} aria-pressed={filter === item}>{item}</button>)}</div><div className="view-switch" role="group" aria-label="보기 방식"><button className={viewMode === "map" ? "active" : ""} onClick={() => setViewMode("map")} aria-pressed={viewMode === "map"}><Icon name="map" size={15} />지도</button><button className={viewMode === "list" ? "active" : ""} onClick={() => setViewMode("list")} aria-pressed={viewMode === "list"}>목록</button></div></div>
-    <div className="result-summary"><strong>{region}</strong><span>카카오맵에서 주변 카페를 검색해요</span></div>
+    <div className="result-summary"><strong>{region}</strong><span>현장 제보를 우선하고, 없으면 동의한 이용자의 주변 위치 신호로 추정해요</span></div>
+    <CrowdPresenceControl presence={crowdPresence} />
     {profileError && <div className="search-error" role="status"><span>점주가 등록한 카페 소개와 원두 정보를 불러오지 못했어요. {profileError}</span><button type="button" onClick={onRetrySearch}>다시 연결</button></div>}
     {viewMode === "list" ? <>
       <div className="map-preview-wrap"><KakaoMapScene cafes={cafes} selectedId={selected?.id} onSelect={(cafe) => selectCafe(cafe, true)} region={region} /><button className="map-preview-button" onClick={() => setViewMode("map")}><Icon name="map" size={15} />지도에서 찾아보기<Icon name="arrow" size={15} /></button></div>
       <div className="results-heading"><h2>이 근처 카페</h2><span>{resultMessage}</span></div>
       {searchState === "error" && <div className="search-error" role="alert"><span>{searchError}</span><button type="button" onClick={onRetrySearch}>다시 검색</button></div>}
-      {cafes.length ? <><div className="cafe-list">{cafes.map((cafe) => <CafeCard key={cafe.id} cafe={cafe} bean={cafe.beans?.[0]} onOpen={onOpenCafe} onOpenBean={onOpenBean} isFavorite={favorites.includes(cafe.id)} onFavorite={onFavorite} isSelected={selected?.id === cafe.id} />)}</div>{hasMore && <button className="load-more-button" onClick={onLoadMore} disabled={searchState === "loading"}>{searchState === "loading" ? "불러오는 중…" : "카페 더 보기"}</button>}</>
+      {cafes.length ? <><div className="cafe-list">{cafes.map((cafe) => <CafeCard key={cafe.id} cafe={cafe} bean={cafe.beans?.[0]} crowd={crowds[cafe.kakaoId || cafe.kakaoPlaceId]} crowdLoading={crowdLoading} crowdError={crowdError} onReport={onReport} onRequireLogin={onRequireLogin} onOpen={onOpenCafe} onOpenBean={onOpenBean} isFavorite={favorites.includes(cafe.id)} onFavorite={onFavorite} isSelected={selected?.id === cafe.id} />)}</div>{hasMore && <button className="load-more-button" onClick={onLoadMore} disabled={searchState === "loading"}>{searchState === "loading" ? "불러오는 중…" : "카페 더 보기"}</button>}</>
         : searchState === "loading" ? <div className="search-progress" role="status"><span className="loading-dot" />카페 장소를 찾고 있어요…</div>
           : searchState === "error" ? null
             : <EmptyState title={emptyCopy[0]} body={searchState === "empty" ? emptyCopy[1] : emptyCopy[1]} action={searchState === "empty" ? () => { setFilter("전체"); setQuery(""); } : undefined} label="검색 조건 지우기" />}
-    </> : <div className="map-results-layout"><KakaoMapScene cafes={cafes} selectedId={selected?.id} onSelect={(cafe) => selectCafe(cafe)} expanded region={region} onSearchHere={onSearchHere} /><div className="map-selection-panel">{selected ? <><div className="selection-meta"><span>{selected.category || selected.district}</span><span>{selected.distance ? `거리 ${selected.distance}` : "카카오 장소"}</span></div><div className="selection-main"><div><h2>{selected.name}</h2><p>{selected.subtitle}</p></div><button className="small-round-button" onClick={() => onOpenCafe(selected)} aria-label="카페 상세 보기"><Icon name="arrow" size={17} /></button></div><p className="selection-address">{selected.address}</p>{selected.phone && <a className="selection-phone" href={`tel:${selected.phone}`}>{selected.phone}</a>}<button className="button-primary full" onClick={() => onOpenCafe(selected)}>카페 정보 보기</button></> : searchState === "loading" ? <div className="search-progress" role="status"><span className="loading-dot" />카페 장소를 찾고 있어요…</div> : <EmptyState title={emptyCopy[0]} body={searchState === "error" ? searchError : emptyCopy[1]} action={searchState === "error" ? onRetrySearch : undefined} label="다시 검색" />}</div><div className="map-list-under"><div className="results-heading"><h2>지도에 표시된 카페</h2><span>{resultMessage}</span></div>{cafes.map((cafe) => <button className={"map-list-row" + (selected?.id === cafe.id ? " selected" : "")} key={cafe.id} onClick={() => selectCafe(cafe)} aria-pressed={selected?.id === cafe.id}><Icon name="pin" size={17} /><span><strong>{cafe.name}</strong><small>{cafe.address}</small>{cafe.phone && <small>{cafe.phone}</small>}</span></button>)}{!cafes.length && searchState !== "loading" && <EmptyState title={emptyCopy[0]} body={searchState === "error" ? searchError : emptyCopy[1]} action={searchState === "error" ? onRetrySearch : undefined} label="다시 검색" />}{searchState === "loading" && <div className="search-progress" role="status"><span className="loading-dot" />카페 장소를 찾고 있어요…</div>}{hasMore && <button className="load-more-button" onClick={onLoadMore} disabled={searchState === "loading"}>{searchState === "loading" ? "불러오는 중…" : "카페 더 보기"}</button>}</div></div>}
-    <p className="source-note"><Icon name="spark" size={15} />{searchConfigured ? "점주 등록 전에는 카카오 장소명·분류·주소·전화번호를 표시해요. 카페 사진은 카카오맵에서 확인할 수 있고, 소개와 원두는 점주가 공개한 정보만 보여드려요." : "카카오 지도 키를 설정하면 실제 카페 장소를 검색할 수 있어요."}</p>
+    </> : <div className="map-results-layout"><KakaoMapScene cafes={cafes} selectedId={selected?.id} onSelect={(cafe) => selectCafe(cafe)} expanded region={region} onSearchHere={onSearchHere} /><div className="map-selection-panel">{selected ? <><div className="selection-meta"><span>{selected.category || selected.district}</span><span>{selected.distance ? `거리 ${selected.distance}` : "주변 장소"}</span></div><div className="selection-main"><div><h2>{selected.name}</h2><p>{selected.subtitle}</p></div><button className="small-round-button" onClick={() => onOpenCafe(selected)} aria-label="카페 상세 보기"><Icon name="arrow" size={17} /></button></div><p className="selection-address">{selected.address}</p>{selected.phone && <a className="selection-phone" href={`tel:${selected.phone}`}>{selected.phone}</a>}<CrowdStatus crowd={crowds[selected.kakaoId || selected.kakaoPlaceId]} loading={crowdLoading} error={crowdError} /><CrowdReportControl cafe={selected} onReport={onReport} onRequireLogin={onRequireLogin} /><button className="button-primary full" onClick={() => onOpenCafe(selected)}>카페 정보 보기</button></> : searchState === "loading" ? <div className="search-progress" role="status"><span className="loading-dot" />카페 장소를 찾고 있어요…</div> : <EmptyState title={emptyCopy[0]} body={searchState === "error" ? searchError : emptyCopy[1]} action={searchState === "error" ? onRetrySearch : undefined} label="다시 검색" />}</div><div className="map-list-under"><div className="results-heading"><h2>지도에 표시된 카페</h2><span>{resultMessage}</span></div>{cafes.map((cafe) => <button className={"map-list-row" + (selected?.id === cafe.id ? " selected" : "")} key={cafe.id} onClick={() => selectCafe(cafe)} aria-pressed={selected?.id === cafe.id}><Icon name="pin" size={17} /><span><strong>{cafe.name}</strong><small>{cafe.address}</small><CrowdStatus crowd={crowds[cafe.kakaoId || cafe.kakaoPlaceId]} loading={crowdLoading} error={crowdError} compact />{cafe.phone && <small>{cafe.phone}</small>}</span></button>)}{!cafes.length && searchState !== "loading" && <EmptyState title={emptyCopy[0]} body={searchState === "error" ? searchError : emptyCopy[1]} action={searchState === "error" ? onRetrySearch : undefined} label="다시 검색" />}{searchState === "loading" && <div className="search-progress" role="status"><span className="loading-dot" />카페 장소를 찾고 있어요…</div>}{hasMore && <button className="load-more-button" onClick={onLoadMore} disabled={searchState === "loading"}>{searchState === "loading" ? "불러오는 중…" : "카페 더 보기"}</button>}</div></div>}
+    <p className="source-note"><Icon name="spark" size={15} />{searchConfigured ? "카페 이름·분류·주소·전화번호는 장소 검색 결과, 소개와 원두는 점주가 공개한 정보예요." : "장소 검색 설정을 연결하면 실제 카페 장소를 찾을 수 있어요."}</p>
   </section>;
 }
 
@@ -328,15 +551,15 @@ function HomePage({ cafes, beans, state, error, onRetry, onGoExplore, onGoBeans,
   const featuredBean = beans[0];
   return <section className="home-page">
     <div className="home-intro"><div className="home-copy"><h1>좋아하는 한 잔이<br />있는 곳으로</h1><p>주변 카페를 찾고, 점주가 소개한 원두를 함께 살펴보세요.</p><button className="button-primary" onClick={onGoExplore}>카페 둘러보기<Icon name="arrow" size={17} /></button></div><div className="home-art"><img src="/images/coffee-brewing.jpg" alt="" /><span>BEANMAP COFFEE NOTE</span></div></div>
-    <div className="home-section-head"><div><h2>점주가 소개한 카페</h2><p>카카오 장소 정보와 함께 확인해요</p></div><button className="text-action" onClick={onGoExplore}>카페 찾기<Icon name="arrow" size={15} /></button></div>
+    <div className="home-section-head"><div><h2>점주가 소개한 카페</h2><p>장소 정보와 점주 소개를 함께 확인해요</p></div><button className="text-action" onClick={onGoExplore}>카페 찾기<Icon name="arrow" size={15} /></button></div>
     {state === "loading" ? <div className="search-progress" role="status"><span className="loading-dot" />카페와 원두 정보를 불러오고 있어요…</div>
       : state === "error" ? <div className="search-error" role="alert"><span>{error}</span><button type="button" onClick={onRetry}>다시 불러오기</button></div>
         : featuredCafe ? <button className="featured-cafe" onClick={() => onOpenCafe(featuredCafe)}><span className="featured-place-art"><Icon name="pin" size={29} /><small>{featuredCafe.category}</small></span><div><span className="district-label">점주 등록 카페</span><h3>{featuredCafe.name}</h3><p>{featuredCafe.address}</p><span className="featured-link">카페와 원두 정보<Icon name="arrow" size={15} /></span></div></button>
-          : <EmptyState title="아직 공개된 카페가 없어요" body="점주가 카페 정보를 등록하고 승인을 받으면 이곳에 표시돼요." action={onGoExplore} label="카카오맵에서 카페 찾기" />}
+          : <EmptyState title="아직 공개된 카페가 없어요" body="점주가 카페 정보를 등록하고 승인을 받으면 이곳에 표시돼요." action={onGoExplore} label="주변 카페 찾기" />}
     <div className="home-section-head beans-head"><div><h2>카페에서 만난 원두</h2><p>점주가 등록하고 카페와 연결한 원두</p></div><button className="text-action" onClick={onGoBeans}>원두 보기<Icon name="arrow" size={15} /></button></div>
     {state === "success" && featuredBean ? <div className="featured-bean-line"><button className="featured-bean-photo" onClick={() => onOpenBean(featuredBean)} aria-label={featuredBean.name + " 상세 보기"}>{featuredBean.image ? <img src={featuredBean.image} alt="" /> : <Icon name="bean" size={30} />}</button><div><h3><button className="text-link" onClick={() => onOpenBean(featuredBean)}>{featuredBean.name}</button></h3><span className="bean-roaster">{featuredBean.roaster || "로스터리 미등록"}</span><p>{featuredBean.notes || "맛 정보가 아직 등록되지 않았어요."}</p><button className="text-action" onClick={() => onOpenBean(featuredBean)}>원두 자세히 보기<Icon name="arrow" size={15} /></button></div></div>
       : state === "success" && <p className="muted-copy">공개된 원두가 아직 없어요.</p>}
-    <p className="content-disclaimer">카페 장소는 카카오 검색 결과, 소개와 원두는 점주가 등록해 공개한 정보예요.</p>
+    <p className="content-disclaimer">카페 장소와 점주 공개 정보를 구분해 보여드려요.</p>
   </section>;
 }
 
@@ -428,7 +651,7 @@ function MyPage({ cafes, favorites, onOpenCafe, onGoBeans, cartCount }) {
     <a className="owner-entry-link" href="/owner"><span><Icon name="coffee" size={19} /><span><strong>카페 사장님이신가요?</strong><small>점주 페이지에서 카페와 원두를 관리해요.</small></span></span><Icon name="chevron" size={17} /></a>
     <div className="my-menu-list"><button onClick={onGoBeans}><span className="my-menu-icon"><Icon name="cart" size={18} /></span><span><strong>장바구니</strong><small>{cartCount ? `${cartCount}개 · 결제 연결 전` : "담은 원두가 없어요"}</small></span><Icon name="chevron" size={17} /></button><button disabled><span className="my-menu-icon"><Icon name="coffee" size={18} /></span><span><strong>커피 기록</strong><small>기록 기능을 준비하고 있어요</small></span></button><button disabled><span className="my-menu-icon"><Icon name="spark" size={18} /></span><span><strong>나의 취향</strong><small>취향 저장 기능을 준비하고 있어요</small></span></button></div>
     <div className="results-heading saved-heading"><h2>찜한 카페</h2><span>{saved.length}곳</span></div>
-    {saved.length ? <div className="saved-list">{saved.map((cafe) => <button className="saved-row" key={cafe.id} onClick={() => onOpenCafe(cafe)}><span className="saved-place-art"><KakaoPlaceMap cafe={cafe} /></span><span><strong>{cafe.name}</strong><small>{cafe.roadAddress || cafe.address || "카카오 주소 미등록"}</small></span><Icon name="chevron" size={17} /></button>)}</div> : <EmptyState title="아직 찜한 카페가 없어요" body="마음에 드는 곳을 발견하면 하트로 저장해 두세요." />}
+    {saved.length ? <div className="saved-list">{saved.map((cafe) => <button className="saved-row" key={cafe.id} onClick={() => onOpenCafe(cafe)}><span className="saved-place-art"><KakaoPlaceMap cafe={cafe} /></span><span><strong>{cafe.name}</strong><small>{cafe.roadAddress || cafe.address || "주소 미등록"}</small></span><Icon name="chevron" size={17} /></button>)}</div> : <EmptyState title="아직 찜한 카페가 없어요" body="마음에 드는 곳을 발견하면 하트로 저장해 두세요." />}
     <p className="content-disclaimer">찜 목록은 현재 사용 중인 브라우저에 저장돼요. 주문과 결제는 아직 연결되지 않았어요.</p>
   </section>;
 }
@@ -437,20 +660,21 @@ function BackHeading({ label, onBack, right }) {
   return <div className="back-heading"><button className="back-button" onClick={onBack}><Icon name="back" size={19} />뒤로</button><span>{label}</span>{right || <span className="back-spacer" />}</div>;
 }
 
-function CafeDetail({ cafe, beans, favorite, onBack, onFavorite, onOpenBean }) {
+function CafeDetail({ cafe, beans, crowd, crowdLoading, crowdError, onReport, onRequireLogin, favorite, onBack, onFavorite, onOpenBean }) {
   const profile = cafe.beanmapProfile || null;
   const ownerTags = profile?.tags || cafe.tags || [];
   const address = cafe.roadAddress || cafe.address || "주소를 확인할 수 없어요.";
   return <section className="detail-page cafe-detail"><BackHeading label="카페 정보" onBack={onBack} right={<button className={"icon-button" + (favorite ? " selected" : "")} onClick={onFavorite} aria-label={favorite ? "찜 해제" : "카페 찜하기"}><Icon name="heart" size={19} /></button>} />
     <div className="detail-hero live-place-hero"><KakaoPlaceMap cafe={cafe} /></div>
-    <div className="detail-overview"><span className="district-label">{cafe.kakaoCategory || cafe.category || "카카오 장소"}</span><h1>{cafe.name}</h1><p>{profile?.description || "점주 등록 전까지 카카오맵 장소 정보를 표시해요."}</p>{ownerTags.length > 0 && <div className="detail-tags">{ownerTags.map((tag) => <span className="tag" key={tag}>{tag}</span>)}</div>}</div>
-    <div className="detail-facts"><div><span>카테고리</span><strong>{cafe.kakaoCategory || cafe.category || "카페"}</strong><small>카카오 장소 정보</small></div>{cafe.roadAddress && <div><span>도로명 주소</span><strong>{cafe.roadAddress}</strong><small>카카오 장소 정보</small></div>}{(!cafe.roadAddress || (cafe.address && cafe.address !== cafe.roadAddress)) && <div><span>{cafe.roadAddress ? "지번 주소" : "주소"}</span><strong>{cafe.address || address}</strong><small>카카오 장소 정보</small></div>}<div><span>전화번호</span><strong>{cafe.phone || "카카오에 등록된 번호가 없어요."}</strong><small>{cafe.phone ? "카카오 장소 정보" : "최신 연락처는 지도에서 확인해 주세요."}</small></div><div><span>영업 시간</span><strong>{displayHours(profile?.openingHours)}</strong><small>{profile ? "점주 등록 정보 · 방문 전 매장에 확인해 주세요." : "점주 등록 정보 없음"}</small></div></div>
-    <div className="trust-panel"><Icon name="pin" size={18} /><div><strong>장소 정보는 카카오맵에서 확인하세요</strong><p>주소와 연락처는 카카오 검색 결과, 소개·영업 시간·원두는 점주가 공개한 정보예요. 영업 여부와 최신 운영 시간은 방문 전에 확인해 주세요.</p></div></div>
-    {cafe.placeUrl && <a className="button-primary full kakao-map-link" href={cafe.placeUrl} target="_blank" rel="noreferrer">카카오맵에서 사진·장소 정보 보기<Icon name="arrow" size={17} /></a>}
+    <div className="detail-overview"><span className="district-label">{cafe.kakaoCategory || cafe.category || "카페"}</span><h1>{cafe.name}</h1><p>{profile?.description || "카페 소개는 점주가 공개하면 이곳에 표시해요."}</p>{ownerTags.length > 0 && <div className="detail-tags">{ownerTags.map((tag) => <span className="tag" key={tag}>{tag}</span>)}</div>}</div>
+    <section className="crowd-detail-section"><div className="detail-section-head"><div><h2>지금 혼잡도</h2><p>카페 현장 위치를 확인한 손님의 최근 제보예요.</p></div></div><CrowdStatus crowd={crowd} loading={crowdLoading} error={crowdError} /><CrowdReportControl cafe={cafe} onReport={onReport} onRequireLogin={onRequireLogin} /></section>
+    <div className="detail-facts"><div><span>카테고리</span><strong>{cafe.kakaoCategory || cafe.category || "카페"}</strong><small>장소 검색 정보</small></div>{cafe.roadAddress && <div><span>도로명 주소</span><strong>{cafe.roadAddress}</strong><small>장소 검색 정보</small></div>}{(!cafe.roadAddress || (cafe.address && cafe.address !== cafe.roadAddress)) && <div><span>{cafe.roadAddress ? "지번 주소" : "주소"}</span><strong>{cafe.address || address}</strong><small>장소 검색 정보</small></div>}<div><span>전화번호</span><strong>{cafe.phone || "전화번호가 등록되지 않았어요."}</strong><small>{cafe.phone ? "장소 검색 정보" : ""}</small></div><div><span>영업 시간</span><strong>{displayHours(profile?.openingHours)}</strong><small>{profile ? "점주 등록 정보 · 방문 전 매장에 확인해 주세요." : "점주 등록 정보 없음"}</small></div></div>
+    <div className="trust-panel"><Icon name="pin" size={18} /><div><strong>정보 출처를 나눠 표시해요</strong><p>주소와 전화번호는 장소 검색 결과, 소개·영업 시간·원두는 점주가 공개한 정보예요. 영업 여부와 최신 운영 시간은 방문 전에 확인해 주세요.</p></div></div>
+    {cafe.placeUrl && <a className="button-primary full place-info-link" href={cafe.placeUrl} target="_blank" rel="noreferrer">장소 사진·정보 보기<Icon name="arrow" size={17} /></a>}
     <div className="detail-section-head"><div><h2>이 카페와 연결된 원두</h2><p>점주가 이 카페에 연결해 공개한 원두예요.</p></div></div>
     {beans.length ? beans.map((bean) => <button className="linked-bean-card" key={bean.id} onClick={() => onOpenBean(bean)}>{bean.image ? <img src={bean.image} alt="" /> : <span className="linked-bean-placeholder"><Icon name="bean" size={23} /></span>}<div><span>{bean.roaster || "로스터리 미등록"}</span><h3>{bean.name}</h3><p>{bean.notes || "맛 정보 미등록"}</p><strong>{formatPrice(bean.price)} <small>· {formatWeight(bean.weightGrams)}</small></strong></div><Icon name="chevron" size={18} /></button>)
       : <p className="muted-copy no-linked-bean">아직 공개된 원두가 연결되지 않았어요.</p>}
-    <p className="content-disclaimer">장소 정보는 카카오 검색 결과, 점주 소개와 원두 정보는 BEANMAP에 등록해 공개한 내용이에요.</p>
+    <p className="content-disclaimer">카페 장소는 검색 결과, 소개와 원두는 BEANMAP에 등록해 공개한 내용이에요.</p>
   </section>;
 }
 

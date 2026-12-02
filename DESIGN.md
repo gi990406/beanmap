@@ -100,11 +100,11 @@ components:
 
 BEANMAP keeps cafe discovery familiar: a visitor can search Kakao places by area, switch between map and list, then open a cafe result. A linked bean appears when BEANMAP has a real catalog relationship for that cafe. The visual system uses the supplied coffee-pin mark and palette, Korean sans-serif typography, clear labels, and moderate information density.
 
-Warm cream and paper surfaces carry the browsing experience. Espresso provides strong text and primary actions; roast colors identify coffee details, and forest marks selection and active navigation. Cafe names, categories, addresses, coordinates, and map links in Cafe Search come from Kakao Places when a JavaScript key is configured. Opening hours, crowd, BEANMAP bean links, and commerce data remain unavailable or illustrative. The interface does not claim live availability or exact seat counts.
+Warm cream and paper surfaces carry the browsing experience. Espresso provides strong text and primary actions; roast colors identify coffee details, and forest marks selection and active navigation. Cafe names, categories, addresses, coordinates, and map links in Cafe Search come from Kakao Places when a JavaScript key is configured. Introductions, hours, tags, beans, and cafe-to-bean links come from approved owner entries. Crowd status prefers recent reports by signed-in visitors whose device location was confirmed at the cafe. If no report exists, it may show an explicitly labeled estimate from visitors who opted in to foreground web location. Coordinates stay on the device for this estimate; the server temporarily holds only a cafe ID signal and expires it after 90 seconds. The interface does not claim exact seat counts.
 
 **Key Characteristics:**
 - Familiar Kakao map and list controls, with a BEANMAP bean link only when one is associated with the selected cafe.
-- Plain-language crowd status shown with a source and freshness line.
+- Plain-language crowd status that gives recent reports priority and labels opt-in foreground location estimates with their source and freshness.
 - Warm, restrained surfaces with forest selection states.
 - Clear source labels for Kakao place data and sample labels for illustrative crowd, bean, and price details.
 - Responsive web/PWA structure with five mobile tabs.
@@ -128,7 +128,7 @@ The supplied espresso, roast, cream, and forest colors lead; quiet paper and pag
 - **Line** (#E6DFD5): Card and section boundaries.
 - **Soft line** (#EEE9E1): Quiet dividers in repeated results.
 
-**The Status Evidence Rule.** Every crowd state stays beside its plain-language source and freshness; use the interface's sample labels for illustrative values.
+**The Status Evidence Rule.** Every crowd state stays beside its plain-language source and freshness. State that app or web location is checked only to confirm the visitor is at the cafe, and that precise coordinates are not stored. Show the table-count threshold when configured without claiming an exact seat count.
 
 ## Typography
 
@@ -202,7 +202,8 @@ Cards use 12–16px corners; controls use 8–12px corners, and filter chips use
 ### Do:
 - **Do** keep map and list switching visible and familiar on phone layouts.
 - **Do** show a cafe's linked bean beside its result when a verified catalog relationship exists.
-- **Do** show source and freshness for crowd status, including pattern-based and no-report states.
+- **Do** show source, freshness, recent on-site reporter count, and the configured table-count threshold for crowd status.
+- **Do** explain the location check when offering crowd reports, and say that precise coordinates are not stored.
 - **Do** mark illustrative locations, distances, crowd data, products, and prices as examples.
 - **Do** respect reduced-motion preferences for selection and scrolling.
 

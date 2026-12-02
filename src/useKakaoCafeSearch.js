@@ -113,12 +113,12 @@ export function useKakaoCafeSearch({ region, query, filter, center }) {
           setState((current) => ({
             ...current,
             status: "error",
-            error: "카카오 장소 검색에 실패했어요. 키와 허용 도메인, 네트워크 연결을 확인한 뒤 다시 시도해 주세요.",
+            error: "장소 검색에 실패했어요. 검색 설정과 네트워크 연결을 확인한 뒤 다시 시도해 주세요.",
           }));
         }, options);
       } catch (error) {
         if (cancelled || generation !== generationRef.current) return;
-        setState({ ...initialState, status: "error", error: error?.message || "카카오 지도를 불러오지 못했어요." });
+        setState({ ...initialState, status: "error", error: error?.message || "장소 정보를 불러오지 못했어요." });
       }
     }, 320);
 

@@ -10,6 +10,8 @@ const cookieName = "beanmap_session";
 const sessionLifetimeSeconds = 60 * 60 * 24 * 14;
 const ownerDocumentMaxBytes = 5 * 1024 * 1024;
 const ownerDocumentMimeTypes = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
+const crowdReportRadiusMeters = 100;
+const crowdLocationAccuracyMeters = 50;
 const allowedOrigins = new Set((process.env.WEB_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173")
   .split(",").map((origin) => origin.trim()).filter(Boolean));
 const cookieSecure = process.env.COOKIE_SECURE === "true";
@@ -37,6 +39,31 @@ class HttpError extends Error {
 }
 
 const loginAttempts = new Map();
+const crowdPresence = new Map();
+const crowdPresenceTtlMs = 90_000;
+const crowdPresenceLimit = 50_000;
+
+function removeCrowdPresence(visitorId) {
+  const presence = crowdPresence.get(visitorId);
+  if (presence?.expiryTimer) clearTimeout(presence.expiryTimer);
+  crowdPresence.delete(visitorId);
+}
+
+function pruneCrowdPresence(now = Date.now()) {
+  for (const [visitorId, presence] of crowdPresence) {
+    if (now - presence.updatedAt > crowdPresenceTtlMs) removeCrowdPresence(visitorId);
+  }
+}
+
+function storeCrowdPresence(visitorId, placeId, now) {
+  removeCrowdPresence(visitorId);
+  const presence = { placeId, updatedAt: now };
+  presence.expiryTimer = setTimeout(() => {
+    if (crowdPresence.get(visitorId) === presence) crowdPresence.delete(visitorId);
+  }, crowdPresenceTtlMs);
+  presence.expiryTimer.unref?.();
+  crowdPresence.set(visitorId, presence);
+}
 
 function json(res, status, body, headers = {}) {
   const content = JSON.stringify(body);
@@ -246,6 +273,8 @@ function mapCafe(row, extra = {}) {
     phone: row.phone || "",
     latitude: Number(row.latitude),
     longitude: Number(row.longitude),
+    tableCount: row.table_count === null || row.table_count === undefined ? null : Number(row.table_count),
+    crowdMultiplier: Number(row.crowd_multiplier || 2),
     placeUrl: row.place_url || "",
     description: row.intro || "",
     openingHours: jsonValue(row.opening_hours, ""),
@@ -255,6 +284,32 @@ function mapCafe(row, extra = {}) {
     updatedAt: row.updated_at,
     ...extra,
   };
+}
+
+function coordinatePair(value, label) {
+  const latitude = value?.latitude;
+  const longitude = value?.longitude;
+  if (latitude === null || latitude === undefined || latitude === "" || longitude === null || longitude === undefined || longitude === "") {
+    throw new HttpError(400, `${label} 위치를 확인해 주세요.`);
+  }
+  const parsedLatitude = Number(latitude);
+  const parsedLongitude = Number(longitude);
+  if (!Number.isFinite(parsedLatitude) || parsedLatitude < -90 || parsedLatitude > 90
+    || !Number.isFinite(parsedLongitude) || parsedLongitude < -180 || parsedLongitude > 180) {
+    throw new HttpError(400, `${label} 위치를 확인해 주세요.`);
+  }
+  return { latitude: parsedLatitude, longitude: parsedLongitude };
+}
+
+function distanceMeters(first, second) {
+  const radians = (degrees) => degrees * Math.PI / 180;
+  const latitudeDelta = radians(second.latitude - first.latitude);
+  const longitudeDelta = radians(second.longitude - first.longitude);
+  const firstLatitude = radians(first.latitude);
+  const secondLatitude = radians(second.latitude);
+  const haversine = Math.sin(latitudeDelta / 2) ** 2
+    + Math.cos(firstLatitude) * Math.cos(secondLatitude) * Math.sin(longitudeDelta / 2) ** 2;
+  return 6_371_000 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
 }
 
 function mapCafeProfileChange(row) {
@@ -432,6 +487,80 @@ async function publicCafeRows(placeIds) {
   return rows.map((row) => mapCafe(row, { beans: beans.get(String(row.id)) || [] }));
 }
 
+async function crowdSummaries(placeIds) {
+  if (!placeIds.length) return {};
+  const now = Date.now();
+  pruneCrowdPresence(now);
+  const presenceByCafe = new Map();
+  for (const presence of crowdPresence.values()) {
+    if (!presence.placeId) continue;
+    const current = presenceByCafe.get(presence.placeId) || { count: 0, updatedAt: 0 };
+    current.count += 1;
+    current.updatedAt = Math.max(current.updatedAt, presence.updatedAt);
+    presenceByCafe.set(presence.placeId, current);
+  }
+  const placeholders = placeIds.map(() => "?").join(",");
+  const [settingsRows] = await pool.execute(
+    `SELECT kakao_place_id, table_count, crowd_multiplier FROM cafes WHERE kakao_place_id IN (${placeholders})`,
+    placeIds,
+  );
+  const settings = new Map(settingsRows.map((row) => [String(row.kakao_place_id), {
+    tableCount: row.table_count === null ? null : Number(row.table_count),
+    crowdMultiplier: Number(row.crowd_multiplier || 2),
+  }]));
+  const [rows] = await pool.execute(
+    `SELECT kakao_place_id, crowd_level, COUNT(*) AS level_count, MAX(created_at) AS newest_at
+     FROM crowd_reports
+     WHERE kakao_place_id IN (${placeholders})
+       AND location_verified_at IS NOT NULL
+       AND created_at >= UTC_TIMESTAMP() - INTERVAL 30 MINUTE
+     GROUP BY kakao_place_id, crowd_level`,
+    placeIds,
+  );
+  const grouped = new Map();
+  for (const row of rows) {
+    const placeId = String(row.kakao_place_id);
+    const items = grouped.get(placeId) || [];
+    items.push({
+      level: row.crowd_level,
+      count: Number(row.level_count || 0),
+      newestAt: row.newest_at,
+    });
+    grouped.set(placeId, items);
+  }
+
+  return Object.fromEntries(placeIds.map((placeId) => {
+    const items = grouped.get(String(placeId)) || [];
+    const reportCount = items.reduce((sum, item) => sum + item.count, 0);
+    const latest = items.reduce((current, item) => (
+      !current || new Date(item.newestAt) > new Date(current.newestAt) ? item : current
+    ), null);
+    const leading = [...items].sort((a, b) => b.count - a.count || new Date(b.newestAt) - new Date(a.newestAt))[0];
+    const cafeSettings = settings.get(String(placeId)) || { tableCount: null, crowdMultiplier: null };
+    const busyThreshold = cafeSettings.tableCount === null ? null : cafeSettings.tableCount * cafeSettings.crowdMultiplier;
+    const thresholdReached = busyThreshold !== null && reportCount >= busyThreshold && reportCount > 0;
+    const presence = presenceByCafe.get(String(placeId)) || { count: 0, updatedAt: 0 };
+    const presenceThresholdReached = busyThreshold !== null && presence.count >= busyThreshold && presence.count > 0;
+    const presenceLevel = presenceThresholdReached || (busyThreshold === null && presence.count >= 8)
+      ? "busy"
+      : presence.count >= 3 ? "moderate" : null;
+    const reportLevel = thresholdReached ? "busy" : leading?.level || null;
+    return [String(placeId), {
+      level: reportCount > 0 ? reportLevel : presenceLevel,
+      reportCount,
+      updatedAt: latest?.newestAt || null,
+      presenceCount: presence.count,
+      presenceUpdatedAt: presence.updatedAt ? new Date(presence.updatedAt).toISOString() : null,
+      presenceThresholdReached,
+      source: reportCount > 0 ? "reports" : presence.count > 0 ? "presence" : null,
+      tableCount: cafeSettings.tableCount,
+      crowdMultiplier: cafeSettings.crowdMultiplier,
+      busyThreshold,
+      thresholdReached,
+    }];
+  }));
+}
+
 async function publicCafeById(cafeId) {
   const [rows] = await pool.execute(
     `SELECT DISTINCT c.* FROM cafes c
@@ -482,7 +611,17 @@ function loginRateLimit(req, email, failed = false) {
 async function registerUser({ email, password, name, role = "customer" }, connection = pool) {
   const normalizedEmail = normalizeEmail(email);
   const displayName = requiredText(name, "이름", 120);
-  if (typeof password !== "string" || password.length < 12 || password.length > 200) {
+  if (typeof password !== "string") {
+    throw new HttpError(400, "비밀번호를 확인해 주세요.");
+  }
+  if (role === "owner") {
+    if (password.length < 8 || password.length > 12) {
+      throw new HttpError(400, "비밀번호는 8~12자로 입력해 주세요.");
+    }
+    if (!/[\p{P}\p{S}]/u.test(password)) {
+      throw new HttpError(400, "특수문자를 1개 이상 포함해 주세요.");
+    }
+  } else if (password.length < 12 || password.length > 200) {
     throw new HttpError(400, "비밀번호는 12자 이상 입력해 주세요.");
   }
   const passwordHash = await passwordDigest(password);
@@ -653,6 +792,40 @@ async function handleApi(req, res) {
     return json(res, 200, { cafes: await publicCafeRows(ids) });
   }
 
+  if (path === "/api/crowd/status" && req.method === "GET") {
+    const ids = [...new Set((url.searchParams.get("placeIds") || "").split(",").filter(Boolean))];
+    if (ids.length > 50 || ids.some((id) => !/^\d{1,64}$/.test(id))) throw new HttpError(400, "카페 목록을 확인해 주세요.");
+    return json(res, 200, { crowds: await crowdSummaries(ids) });
+  }
+
+  if (path === "/api/crowd/presence" && req.method === "POST") {
+    const body = await requestBody(req, 4_096);
+    const visitorId = String(body.visitorId || "").trim();
+    if (!/^[a-zA-Z0-9-]{16,64}$/.test(visitorId)) throw new HttpError(400, "임시 위치 신호를 확인해 주세요.");
+    const now = Date.now();
+    pruneCrowdPresence(now);
+    const existing = crowdPresence.get(visitorId);
+    if (body.placeId === null) {
+      removeCrowdPresence(visitorId);
+      return json(res, 200, { ok: true });
+    }
+
+    const placeId = String(body.placeId || "").trim();
+    const accuracy = Number(body.accuracy);
+    if (!/^\d{1,64}$/.test(placeId)) throw new HttpError(400, "카페 위치 신호를 확인해 주세요.");
+    if (!Number.isFinite(accuracy) || accuracy < 0 || accuracy > crowdLocationAccuracyMeters) {
+      throw new HttpError(400, "위치 정확도를 확인해 주세요.");
+    }
+    if (existing?.placeId === placeId && now - existing.updatedAt < 10_000) {
+      return json(res, 200, { ok: true });
+    }
+    if (!existing && crowdPresence.size >= crowdPresenceLimit) {
+      throw new HttpError(503, "위치 신호가 많아 잠시 후 다시 시도해 주세요.");
+    }
+    storeCrowdPresence(visitorId, placeId, now);
+    return json(res, 200, { ok: true });
+  }
+
   if (path === "/api/cafes" && req.method === "GET") {
     const search = optionalText(url.searchParams.get("search"), "검색어", 120);
     const values = [];
@@ -706,6 +879,64 @@ async function handleApi(req, res) {
 
   const user = await sessionUser(req);
 
+  if (path === "/api/crowd/reports" && req.method === "POST") {
+    requireRole(user, "customer");
+    const body = await requestBody(req);
+    const placeId = String(body.placeId || "").trim();
+    const level = String(body.level || "").trim();
+    if (!/^\d{1,64}$/.test(placeId)) throw new HttpError(400, "카페 정보를 확인해 주세요.");
+    if (!["calm", "moderate", "busy"].includes(level)) throw new HttpError(400, "혼잡도 선택을 확인해 주세요.");
+
+    const currentLocation = coordinatePair(body.location, "현재 위치");
+    const accuracy = Number(body.location?.accuracy);
+    if (!Number.isFinite(accuracy) || accuracy < 0 || accuracy > crowdLocationAccuracyMeters) {
+      throw new HttpError(400, "정확한 위치를 확인하지 못했어요. 위치 서비스를 켜고 다시 시도해 주세요.");
+    }
+    const [cafeRows] = await pool.execute(
+      "SELECT latitude, longitude FROM cafes WHERE kakao_place_id = ? LIMIT 1",
+      [placeId],
+    );
+    const cafeLocation = cafeRows[0]
+      ? coordinatePair(cafeRows[0], "카페")
+      : coordinatePair(body.placeLocation, "카페");
+    if (distanceMeters(currentLocation, cafeLocation) > crowdReportRadiusMeters) {
+      throw new HttpError(403, "카페에서 100m 안에 있을 때만 혼잡도를 제보할 수 있어요.");
+    }
+
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [existing] = await connection.execute(
+        "SELECT id, created_at FROM crowd_reports WHERE user_id = ? AND kakao_place_id = ? LIMIT 1 FOR UPDATE",
+        [user.id, placeId],
+      );
+      if (existing[0]) {
+        const lastReportAt = new Date(existing[0].created_at).getTime();
+        if (Number.isFinite(lastReportAt) && Date.now() - lastReportAt < 10 * 60 * 1000) {
+          throw new HttpError(429, "같은 카페는 10분 뒤에 다시 제보할 수 있어요.");
+        }
+        await connection.execute(
+          "UPDATE crowd_reports SET crowd_level = ?, location_verified_at = UTC_TIMESTAMP(3), created_at = UTC_TIMESTAMP(3) WHERE id = ?",
+          [level, existing[0].id],
+        );
+      } else {
+        await connection.execute(
+          "INSERT INTO crowd_reports (kakao_place_id, user_id, crowd_level, location_verified_at, created_at) VALUES (?, ?, ?, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))",
+          [placeId, user.id, level],
+        );
+      }
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+
+    const crowd = (await crowdSummaries([placeId]))[placeId];
+    return json(res, 201, { crowd });
+  }
+
   if (path === "/api/owner/cafes" && req.method === "GET") {
     requireRole(user, "owner");
     const [rows] = await pool.execute(
@@ -732,6 +963,27 @@ async function handleApi(req, res) {
       pendingProfileChange: profileChangesByCafe.get(String(row.id)) || null,
       beans: row.membership_status === "active" ? beans.get(String(row.id)) || [] : [],
     })) });
+  }
+
+  const ownerCafeCrowdSettingsMatch = path.match(/^\/api\/owner\/cafes\/(\d+)\/crowd-settings$/);
+  if (ownerCafeCrowdSettingsMatch && req.method === "PATCH") {
+    requireRole(user, "owner");
+    const cafeId = positiveId(ownerCafeCrowdSettingsMatch[1], "카페");
+    await requireOwnerMembership(user.id, cafeId);
+    const body = await requestBody(req);
+    const rawTableCount = body.tableCount;
+    const tableCount = rawTableCount === null ? null : Number(rawTableCount);
+    if (rawTableCount === undefined || (rawTableCount !== null
+      && (rawTableCount === "" || !Number.isInteger(tableCount) || tableCount < 1 || tableCount > 1000))) {
+      throw new HttpError(400, "테이블 수를 1~1,000 사이의 숫자로 입력해 주세요.");
+    }
+    const crowdMultiplier = Number(body.crowdMultiplier);
+    if (![2, 4].includes(crowdMultiplier)) throw new HttpError(400, "혼잡 기준은 테이블당 2명 또는 4명으로 선택해 주세요.");
+    await pool.execute(
+      "UPDATE cafes SET table_count = ?, crowd_multiplier = ? WHERE id = ?",
+      [tableCount, crowdMultiplier, cafeId],
+    );
+    return json(res, 200, { cafe: await ownerCafeDetails(cafeId, user.id) });
   }
 
   if (path === "/api/owner/claims" && req.method === "POST") {
@@ -1340,11 +1592,44 @@ async function ensureOwnerBusinessDocumentSchema() {
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
 }
 
+async function ensureCafeCrowdSettingsSchema() {
+  const columns = [
+    ["table_count", "SMALLINT UNSIGNED NULL AFTER longitude"],
+    ["crowd_multiplier", "TINYINT UNSIGNED NOT NULL DEFAULT 2 AFTER table_count"],
+  ];
+  for (const [columnName, definition] of columns) {
+    const [rows] = await pool.execute(
+      "SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cafes' AND COLUMN_NAME = ? LIMIT 1",
+      [columnName],
+    );
+    if (!rows.length) await pool.query(`ALTER TABLE cafes ADD COLUMN ${columnName} ${definition}`);
+  }
+}
+
+async function ensureCrowdReportSchema() {
+  await pool.query(`CREATE TABLE IF NOT EXISTS crowd_reports (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    kakao_place_id VARCHAR(64) NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    crowd_level ENUM('calm', 'moderate', 'busy') NOT NULL,
+    location_verified_at DATETIME(3) NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY crowd_reports_user_place_unique (user_id, kakao_place_id),
+    KEY crowd_reports_place_time (kakao_place_id, created_at),
+    CONSTRAINT crowd_reports_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
+  const [locationMarkerColumns] = await pool.execute(
+    "SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'crowd_reports' AND COLUMN_NAME = 'location_verified_at' LIMIT 1",
+  );
+  if (!locationMarkerColumns.length) await pool.query("ALTER TABLE crowd_reports ADD COLUMN location_verified_at DATETIME(3) NULL AFTER crowd_level");
+  await ensureCafeCrowdSettingsSchema();
+}
+
 async function ensureAdmin() {
   const loginId = normalizeAdminId(process.env.ADMIN_ID);
   const email = normalizeEmail(process.env.ADMIN_EMAIL);
   const password = process.env.ADMIN_PASSWORD || "";
-  if (password.length < 12) throw new Error("ADMIN_PASSWORD must be at least 12 characters.");
   const [rows] = await pool.execute("SELECT id, role FROM users WHERE email = ? LIMIT 1", [email]);
   if (rows[0]) {
     if (rows[0].role !== "admin") throw new Error("ADMIN_EMAIL already belongs to a non-admin account.");
@@ -1372,6 +1657,8 @@ async function start() {
   await pool.query("SELECT 1");
   await ensureAdminLoginSchema();
   await ensureOwnerBusinessDocumentSchema();
+  await ensureCrowdReportSchema();
+  await pool.query("DELETE FROM crowd_reports WHERE created_at < UTC_TIMESTAMP() - INTERVAL 90 DAY");
   await pool.query("DELETE FROM auth_sessions WHERE expires_at <= UTC_TIMESTAMP()");
   await ensureAdmin();
   server.listen(port, "0.0.0.0", () => console.log(`[api] listening on 0.0.0.0:${port}`));

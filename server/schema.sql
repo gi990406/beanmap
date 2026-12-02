@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS cafes (
   phone VARCHAR(80) NOT NULL DEFAULT '',
   latitude DECIMAL(10,7) NOT NULL,
   longitude DECIMAL(10,7) NOT NULL,
+  table_count SMALLINT UNSIGNED NULL,
+  crowd_multiplier TINYINT UNSIGNED NOT NULL DEFAULT 2,
   place_url VARCHAR(1000) NOT NULL DEFAULT '',
   intro TEXT NOT NULL,
   opening_hours JSON NULL,
@@ -58,6 +60,21 @@ CREATE TABLE IF NOT EXISTS cafes (
   UNIQUE KEY cafes_kakao_place_unique (kakao_place_id),
   KEY cafes_status_updated (status, updated_at),
   KEY cafes_name (place_name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Customer crowd reports are keyed by the place search ID so they also work
+-- for cafes that have not been claimed or published in BEANMAP.
+CREATE TABLE IF NOT EXISTS crowd_reports (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  kakao_place_id VARCHAR(64) NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  crowd_level ENUM('calm', 'moderate', 'busy') NOT NULL,
+  location_verified_at DATETIME(3) NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY crowd_reports_user_place_unique (user_id, kakao_place_id),
+  KEY crowd_reports_place_time (kakao_place_id, created_at),
+  CONSTRAINT crowd_reports_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS cafe_memberships (
