@@ -19,6 +19,7 @@ const ownerNav = [
 ];
 
 const roleNames = { admin: "플랫폼 관리자", owner: "카페 점주", customer: "일반 회원" };
+const specialCharacterPattern = /[\p{P}\p{S}]/u;
 const statusNames = {
   pending: "검토 대기", active: "승인", rejected: "반려", published: "공개",
   hidden: "비공개", draft: "초안", archived: "보관", inactive: "연결 해제", unclaimed: "점주 미등록",
@@ -51,13 +52,13 @@ function Badge({ status, children }) {
   return <span className={`ops-badge ops-badge-${status || "unknown"}`}>{children || statusNames[status] || "상태 확인"}</span>;
 }
 
-function Field({ label, value, onChange, type = "text", placeholder = "", required = false, hint, min, max, rows = 4, disabled = false }) {
+function Field({ label, value, onChange, type = "text", placeholder = "", required = false, hint, min, max, minLength, maxLength, onInvalid, rows = 4, disabled = false }) {
   const id = useId();
   return <label className="ops-field" htmlFor={id}>
     <span>{label}{required && <b aria-hidden="true"> *</b>}</span>
     {type === "textarea"
       ? <textarea id={id} value={value} onChange={onChange} placeholder={placeholder} required={required} rows={rows} disabled={disabled} />
-      : <input id={id} type={type} value={value} onChange={onChange} placeholder={placeholder} required={required} min={min} max={max} disabled={disabled} />}
+      : <input id={id} type={type} value={value} onChange={onChange} onInvalid={onInvalid} placeholder={placeholder} required={required} min={min} max={max} minLength={minLength} maxLength={maxLength} disabled={disabled} />}
     {hint && <small>{hint}</small>}
   </label>;
 }
@@ -181,6 +182,8 @@ function AuthScreen({ role, initialError, onAuthenticated }) {
         ? role === "admin" ? { loginId: adminId, password } : { email, password }
         : { name, email, password };
       if (mode === "register" && role === "owner") {
+        if (password.length < 8 || password.length > 12) throw new Error("비밀번호는 8~12자로 입력해 주세요.");
+        if (!specialCharacterPattern.test(password)) throw new Error("특수문자를 1개 이상 포함해 주세요.");
         if (!selectedPlace) throw new Error("카카오 장소 검색에서 관리할 카페를 선택해 주세요.");
         if (businessDocument) {
           body.businessDocument = {
@@ -224,7 +227,23 @@ function AuthScreen({ role, initialError, onAuthenticated }) {
         {role === "admin" && mode === "login"
           ? <Field label="관리자 아이디" value={adminId} onChange={(event) => setAdminId(event.target.value)} placeholder="아이디를 입력해 주세요" required />
           : <Field label="이메일" type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@example.com" required />}
-        <Field label="비밀번호" type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="12자 이상 입력해 주세요" required min={12} hint="비밀번호는 12자 이상이어야 해요." />
+        <Field
+          label="비밀번호"
+          type="password"
+          value={password}
+          onChange={(event) => {
+            setPassword(event.target.value);
+            setError((current) => ["비밀번호는 8~12자로 입력해 주세요.", "특수문자를 1개 이상 포함해 주세요."].includes(current) ? "" : current);
+          }}
+          onInvalid={(event) => {
+            if (event.currentTarget.validity.tooShort || event.currentTarget.validity.tooLong) setError("비밀번호는 8~12자로 입력해 주세요.");
+          }}
+          placeholder={mode === "register" ? "8~12자, 특수문자 포함" : "비밀번호를 입력해 주세요"}
+          required
+          minLength={mode === "register" && role === "owner" ? 8 : undefined}
+          maxLength={mode === "register" && role === "owner" ? 12 : undefined}
+          hint={mode === "register" ? "8~12자로 입력하고 특수문자를 1개 이상 포함해 주세요." : undefined}
+        />
         {mode === "register" && role === "owner" && <PlacePicker selected={selectedPlace} onSelect={setSelectedPlace} />}
         {mode === "register" && role === "owner" && <BusinessDocumentPicker file={businessDocument} onChange={setBusinessDocument} disabled={busy} />}
         <button className="ops-button-primary ops-button-wide" disabled={busy}>{busy ? "처리하고 있어요…" : mode === "register" ? "점주 계정 만들고 카페 신청" : "로그인"}</button>
