@@ -39,6 +39,31 @@ class HttpError extends Error {
 }
 
 const loginAttempts = new Map();
+const crowdPresence = new Map();
+const crowdPresenceTtlMs = 90_000;
+const crowdPresenceLimit = 50_000;
+
+function removeCrowdPresence(visitorId) {
+  const presence = crowdPresence.get(visitorId);
+  if (presence?.expiryTimer) clearTimeout(presence.expiryTimer);
+  crowdPresence.delete(visitorId);
+}
+
+function pruneCrowdPresence(now = Date.now()) {
+  for (const [visitorId, presence] of crowdPresence) {
+    if (now - presence.updatedAt > crowdPresenceTtlMs) removeCrowdPresence(visitorId);
+  }
+}
+
+function storeCrowdPresence(visitorId, placeId, now) {
+  removeCrowdPresence(visitorId);
+  const presence = { placeId, updatedAt: now };
+  presence.expiryTimer = setTimeout(() => {
+    if (crowdPresence.get(visitorId) === presence) crowdPresence.delete(visitorId);
+  }, crowdPresenceTtlMs);
+  presence.expiryTimer.unref?.();
+  crowdPresence.set(visitorId, presence);
+}
 
 function json(res, status, body, headers = {}) {
   const content = JSON.stringify(body);
@@ -464,6 +489,16 @@ async function publicCafeRows(placeIds) {
 
 async function crowdSummaries(placeIds) {
   if (!placeIds.length) return {};
+  const now = Date.now();
+  pruneCrowdPresence(now);
+  const presenceByCafe = new Map();
+  for (const presence of crowdPresence.values()) {
+    if (!presence.placeId) continue;
+    const current = presenceByCafe.get(presence.placeId) || { count: 0, updatedAt: 0 };
+    current.count += 1;
+    current.updatedAt = Math.max(current.updatedAt, presence.updatedAt);
+    presenceByCafe.set(presence.placeId, current);
+  }
   const placeholders = placeIds.map(() => "?").join(",");
   const [settingsRows] = await pool.execute(
     `SELECT kakao_place_id, table_count, crowd_multiplier FROM cafes WHERE kakao_place_id IN (${placeholders})`,
@@ -504,10 +539,20 @@ async function crowdSummaries(placeIds) {
     const cafeSettings = settings.get(String(placeId)) || { tableCount: null, crowdMultiplier: null };
     const busyThreshold = cafeSettings.tableCount === null ? null : cafeSettings.tableCount * cafeSettings.crowdMultiplier;
     const thresholdReached = busyThreshold !== null && reportCount >= busyThreshold && reportCount > 0;
+    const presence = presenceByCafe.get(String(placeId)) || { count: 0, updatedAt: 0 };
+    const presenceThresholdReached = busyThreshold !== null && presence.count >= busyThreshold && presence.count > 0;
+    const presenceLevel = presenceThresholdReached || (busyThreshold === null && presence.count >= 8)
+      ? "busy"
+      : presence.count >= 3 ? "moderate" : null;
+    const reportLevel = thresholdReached ? "busy" : leading?.level || null;
     return [String(placeId), {
-      level: thresholdReached ? "busy" : leading?.level || null,
+      level: reportCount > 0 ? reportLevel : presenceLevel,
       reportCount,
       updatedAt: latest?.newestAt || null,
+      presenceCount: presence.count,
+      presenceUpdatedAt: presence.updatedAt ? new Date(presence.updatedAt).toISOString() : null,
+      presenceThresholdReached,
+      source: reportCount > 0 ? "reports" : presence.count > 0 ? "presence" : null,
       tableCount: cafeSettings.tableCount,
       crowdMultiplier: cafeSettings.crowdMultiplier,
       busyThreshold,
@@ -751,6 +796,34 @@ async function handleApi(req, res) {
     const ids = [...new Set((url.searchParams.get("placeIds") || "").split(",").filter(Boolean))];
     if (ids.length > 50 || ids.some((id) => !/^\d{1,64}$/.test(id))) throw new HttpError(400, "카페 목록을 확인해 주세요.");
     return json(res, 200, { crowds: await crowdSummaries(ids) });
+  }
+
+  if (path === "/api/crowd/presence" && req.method === "POST") {
+    const body = await requestBody(req, 4_096);
+    const visitorId = String(body.visitorId || "").trim();
+    if (!/^[a-zA-Z0-9-]{16,64}$/.test(visitorId)) throw new HttpError(400, "임시 위치 신호를 확인해 주세요.");
+    const now = Date.now();
+    pruneCrowdPresence(now);
+    const existing = crowdPresence.get(visitorId);
+    if (body.placeId === null) {
+      removeCrowdPresence(visitorId);
+      return json(res, 200, { ok: true });
+    }
+
+    const placeId = String(body.placeId || "").trim();
+    const accuracy = Number(body.accuracy);
+    if (!/^\d{1,64}$/.test(placeId)) throw new HttpError(400, "카페 위치 신호를 확인해 주세요.");
+    if (!Number.isFinite(accuracy) || accuracy < 0 || accuracy > crowdLocationAccuracyMeters) {
+      throw new HttpError(400, "위치 정확도를 확인해 주세요.");
+    }
+    if (existing?.placeId === placeId && now - existing.updatedAt < 10_000) {
+      return json(res, 200, { ok: true });
+    }
+    if (!existing && crowdPresence.size >= crowdPresenceLimit) {
+      throw new HttpError(503, "위치 신호가 많아 잠시 후 다시 시도해 주세요.");
+    }
+    storeCrowdPresence(visitorId, placeId, now);
+    return json(res, 200, { ok: true });
   }
 
   if (path === "/api/cafes" && req.method === "GET") {

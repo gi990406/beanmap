@@ -171,6 +171,13 @@ input::placeholder { color: #756c64; opacity: 1; }
 .crowd-status.unknown { color: #716b63; }.crowd-status.unknown .crowd-dot { background: #918b83; }
 .crowd-status.compact { max-width: 190px; display: grid; grid-template-columns: 7px minmax(0, 1fr); align-items: start; gap: 3px 5px; font-size: 10px; }
 .crowd-status.compact .crowd-meta { grid-column: 1 / -1; padding-left: 0; font-size: 9px; }
+.presence-control { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px 16px; margin: 0 0 18px; padding: 13px 15px; border: 1px solid #dfe4d9; border-radius: 12px; background: #f1f3ed; }
+.presence-control-copy strong { color: var(--espresso); font-size: 12px; }
+.presence-control-copy p { margin: 4px 0 0; color: #625a51; font-size: 10px; line-height: 1.5; }
+.presence-toggle { min-height: 35px; padding: 0 11px; border: 1px solid #cbd5c5; border-radius: 8px; background: var(--paper); color: #40563b; font-size: 10px; font-weight: 700; white-space: nowrap; }
+.presence-toggle:hover, .presence-toggle[aria-pressed="true"] { border-color: var(--forest); background: #e4eadd; }
+.presence-state { grid-column: 1 / -1; margin: -3px 0 0; color: #52694c; font-size: 10px; line-height: 1.4; }
+.presence-state.error { color: #94514a; }
 .crowd-card-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 7px; margin: 8px 0 0; }
 .crowd-card-row .crowd-status.compact { max-width: none; }
 .crowd-report-control { min-width: 0; margin-top: 8px; }
