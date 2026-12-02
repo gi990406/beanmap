@@ -432,6 +432,43 @@ async function publicCafeRows(placeIds) {
   return rows.map((row) => mapCafe(row, { beans: beans.get(String(row.id)) || [] }));
 }
 
+async function crowdSummaries(placeIds) {
+  if (!placeIds.length) return {};
+  const placeholders = placeIds.map(() => "?").join(",");
+  const [rows] = await pool.execute(
+    `SELECT kakao_place_id, crowd_level, COUNT(*) AS level_count, MAX(created_at) AS newest_at
+     FROM crowd_reports
+     WHERE kakao_place_id IN (${placeholders})
+       AND created_at >= UTC_TIMESTAMP() - INTERVAL 30 MINUTE
+     GROUP BY kakao_place_id, crowd_level`,
+    placeIds,
+  );
+  const grouped = new Map();
+  for (const row of rows) {
+    const placeId = String(row.kakao_place_id);
+    const items = grouped.get(placeId) || [];
+    items.push({
+      level: row.crowd_level,
+      count: Number(row.level_count || 0),
+      newestAt: row.newest_at,
+    });
+    grouped.set(placeId, items);
+  }
+
+  return Object.fromEntries([...grouped.entries()].map(([placeId, items]) => {
+    const reportCount = items.reduce((sum, item) => sum + item.count, 0);
+    const latest = items.reduce((current, item) => (
+      !current || new Date(item.newestAt) > new Date(current.newestAt) ? item : current
+    ), null);
+    const leading = [...items].sort((a, b) => b.count - a.count || new Date(b.newestAt) - new Date(a.newestAt))[0];
+    return [placeId, {
+      level: leading.level,
+      reportCount,
+      updatedAt: latest.newestAt,
+    }];
+  }));
+}
+
 async function publicCafeById(cafeId) {
   const [rows] = await pool.execute(
     `SELECT DISTINCT c.* FROM cafes c
@@ -653,6 +690,12 @@ async function handleApi(req, res) {
     return json(res, 200, { cafes: await publicCafeRows(ids) });
   }
 
+  if (path === "/api/crowd/status" && req.method === "GET") {
+    const ids = [...new Set((url.searchParams.get("placeIds") || "").split(",").filter(Boolean))];
+    if (ids.length > 50 || ids.some((id) => !/^\d{1,64}$/.test(id))) throw new HttpError(400, "카페 목록을 확인해 주세요.");
+    return json(res, 200, { crowds: await crowdSummaries(ids) });
+  }
+
   if (path === "/api/cafes" && req.method === "GET") {
     const search = optionalText(url.searchParams.get("search"), "검색어", 120);
     const values = [];
@@ -705,6 +748,48 @@ async function handleApi(req, res) {
   }
 
   const user = await sessionUser(req);
+
+  if (path === "/api/crowd/reports" && req.method === "POST") {
+    requireRole(user, "customer");
+    const body = await requestBody(req);
+    const placeId = String(body.placeId || "").trim();
+    const level = String(body.level || "").trim();
+    if (!/^\d{1,64}$/.test(placeId)) throw new HttpError(400, "카페 정보를 확인해 주세요.");
+    if (!["calm", "moderate", "busy"].includes(level)) throw new HttpError(400, "혼잡도 선택을 확인해 주세요.");
+
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [existing] = await connection.execute(
+        "SELECT id, created_at FROM crowd_reports WHERE user_id = ? AND kakao_place_id = ? LIMIT 1 FOR UPDATE",
+        [user.id, placeId],
+      );
+      if (existing[0]) {
+        const lastReportAt = new Date(existing[0].created_at).getTime();
+        if (Number.isFinite(lastReportAt) && Date.now() - lastReportAt < 10 * 60 * 1000) {
+          throw new HttpError(429, "같은 카페는 10분 뒤에 다시 제보할 수 있어요.");
+        }
+        await connection.execute(
+          "UPDATE crowd_reports SET crowd_level = ?, created_at = UTC_TIMESTAMP(3) WHERE id = ?",
+          [level, existing[0].id],
+        );
+      } else {
+        await connection.execute(
+          "INSERT INTO crowd_reports (kakao_place_id, user_id, crowd_level, created_at) VALUES (?, ?, ?, UTC_TIMESTAMP(3))",
+          [placeId, user.id, level],
+        );
+      }
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+
+    const crowd = (await crowdSummaries([placeId]))[placeId];
+    return json(res, 201, { crowd });
+  }
 
   if (path === "/api/owner/cafes" && req.method === "GET") {
     requireRole(user, "owner");
@@ -1340,6 +1425,20 @@ async function ensureOwnerBusinessDocumentSchema() {
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
 }
 
+async function ensureCrowdReportSchema() {
+  await pool.query(`CREATE TABLE IF NOT EXISTS crowd_reports (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    kakao_place_id VARCHAR(64) NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    crowd_level ENUM('calm', 'moderate', 'busy') NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY crowd_reports_user_place_unique (user_id, kakao_place_id),
+    KEY crowd_reports_place_time (kakao_place_id, created_at),
+    CONSTRAINT crowd_reports_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
+}
+
 async function ensureAdmin() {
   const loginId = normalizeAdminId(process.env.ADMIN_ID);
   const email = normalizeEmail(process.env.ADMIN_EMAIL);
@@ -1372,6 +1471,7 @@ async function start() {
   await pool.query("SELECT 1");
   await ensureAdminLoginSchema();
   await ensureOwnerBusinessDocumentSchema();
+  await ensureCrowdReportSchema();
   await pool.query("DELETE FROM auth_sessions WHERE expires_at <= UTC_TIMESTAMP()");
   await ensureAdmin();
   server.listen(port, "0.0.0.0", () => console.log(`[api] listening on 0.0.0.0:${port}`));
