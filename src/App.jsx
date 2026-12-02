@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import KakaoMapScene from "./KakaoMapScene.jsx";
+import KakaoPlaceMap from "./KakaoPlaceMap.jsx";
 import { useKakaoCafeSearch } from "./useKakaoCafeSearch.js";
 import { apiRequest } from "./api.js";
+import BusinessOps from "./BusinessOps.jsx";
 
 const navItems = [
   { id: "home", label: "홈", icon: "home" },
@@ -92,7 +94,7 @@ function CafeCard({ cafe, bean, onOpen, onOpenBean, isFavorite, onFavorite, isSe
   const tags = cafe.beanmapProfile?.tags || [];
   return <article id={"cafe-result-" + cafe.id} className={"cafe-row" + (isSelected ? " selected" : "")} aria-current={isSelected ? "true" : undefined}>
     <button className="cafe-image-button" onClick={() => onOpen(cafe)} aria-label={cafe.name + " 상세 보기"}>
-      <span className="place-art"><Icon name="pin" size={27} /><small>{cafe.category || "카카오 장소"}</small></span>
+      <KakaoPlaceMap cafe={cafe} />
     </button>
     <div className="cafe-copy">
       <div className="cafe-title-line">
@@ -129,7 +131,7 @@ function BeanCard({ bean, onOpen, onAdd, inCart = false }) {
   </article>;
 }
 
-function App() {
+function CustomerApp() {
   const [activeTab, setActiveTab] = useState("explore");
   const [page, setPage] = useState(null);
   const [previousTab, setPreviousTab] = useState("explore");
@@ -313,7 +315,7 @@ function ExplorePage({ region, query, setQuery, filter, setFilter, viewMode, set
           : searchState === "error" ? null
             : <EmptyState title={emptyCopy[0]} body={searchState === "empty" ? emptyCopy[1] : emptyCopy[1]} action={searchState === "empty" ? () => { setFilter("전체"); setQuery(""); } : undefined} label="검색 조건 지우기" />}
     </> : <div className="map-results-layout"><KakaoMapScene cafes={cafes} selectedId={selected?.id} onSelect={(cafe) => selectCafe(cafe)} expanded region={region} onSearchHere={onSearchHere} /><div className="map-selection-panel">{selected ? <><div className="selection-meta"><span>{selected.category || selected.district}</span><span>{selected.distance ? `거리 ${selected.distance}` : "카카오 장소"}</span></div><div className="selection-main"><div><h2>{selected.name}</h2><p>{selected.subtitle}</p></div><button className="small-round-button" onClick={() => onOpenCafe(selected)} aria-label="카페 상세 보기"><Icon name="arrow" size={17} /></button></div><p className="selection-address">{selected.address}</p>{selected.phone && <a className="selection-phone" href={`tel:${selected.phone}`}>{selected.phone}</a>}<button className="button-primary full" onClick={() => onOpenCafe(selected)}>카페 정보 보기</button></> : searchState === "loading" ? <div className="search-progress" role="status"><span className="loading-dot" />카페 장소를 찾고 있어요…</div> : <EmptyState title={emptyCopy[0]} body={searchState === "error" ? searchError : emptyCopy[1]} action={searchState === "error" ? onRetrySearch : undefined} label="다시 검색" />}</div><div className="map-list-under"><div className="results-heading"><h2>지도에 표시된 카페</h2><span>{resultMessage}</span></div>{cafes.map((cafe) => <button className={"map-list-row" + (selected?.id === cafe.id ? " selected" : "")} key={cafe.id} onClick={() => selectCafe(cafe)} aria-pressed={selected?.id === cafe.id}><Icon name="pin" size={17} /><span><strong>{cafe.name}</strong><small>{cafe.address}</small>{cafe.phone && <small>{cafe.phone}</small>}</span></button>)}{!cafes.length && searchState !== "loading" && <EmptyState title={emptyCopy[0]} body={searchState === "error" ? searchError : emptyCopy[1]} action={searchState === "error" ? onRetrySearch : undefined} label="다시 검색" />}{searchState === "loading" && <div className="search-progress" role="status"><span className="loading-dot" />카페 장소를 찾고 있어요…</div>}{hasMore && <button className="load-more-button" onClick={onLoadMore} disabled={searchState === "loading"}>{searchState === "loading" ? "불러오는 중…" : "카페 더 보기"}</button>}</div></div>}
-    <p className="source-note"><Icon name="spark" size={15} />{searchConfigured ? "장소 이름·주소·전화번호는 카카오 검색 결과예요. 소개와 연결 원두는 점주가 등록하고 공개한 정보만 보여드려요." : "카카오 지도 키를 설정하면 실제 카페 장소를 검색할 수 있어요."}</p>
+    <p className="source-note"><Icon name="spark" size={15} />{searchConfigured ? "점주 등록 전에는 카카오 장소명·분류·주소·전화번호를 표시해요. 카페 사진은 카카오맵에서 확인할 수 있고, 소개와 원두는 점주가 공개한 정보만 보여드려요." : "카카오 지도 키를 설정하면 실제 카페 장소를 검색할 수 있어요."}</p>
   </section>;
 }
 
@@ -361,12 +363,73 @@ function WaitingPage({ onExplore }) {
 
 function MyPage({ cafes, favorites, onOpenCafe, onGoBeans, cartCount }) {
   const saved = cafes.filter((cafe) => favorites.includes(cafe.id));
+  const [account, setAccount] = useState(null);
+  const [accountState, setAccountState] = useState("loading");
+  const [accountMode, setAccountMode] = useState("login");
+  const [accountName, setAccountName] = useState("");
+  const [accountEmail, setAccountEmail] = useState("");
+  const [accountPassword, setAccountPassword] = useState("");
+  const [accountBusy, setAccountBusy] = useState(false);
+  const [accountError, setAccountError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    apiRequest("/auth/me").then(({ user }) => {
+      if (!cancelled) setAccount(user || null);
+    }).catch((error) => {
+      if (!cancelled) setAccountError(error.message);
+    }).finally(() => {
+      if (!cancelled) setAccountState("ready");
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  async function submitAccount(event) {
+    event.preventDefault();
+    setAccountBusy(true);
+    setAccountError("");
+    try {
+      const endpoint = accountMode === "register" ? "/auth/register" : "/auth/login";
+      const body = accountMode === "register"
+        ? { name: accountName, email: accountEmail, password: accountPassword }
+        : { email: accountEmail, password: accountPassword };
+      const { user } = await apiRequest(endpoint, { method: "POST", body });
+      setAccount(user);
+      setAccountPassword("");
+    } catch (error) {
+      setAccountError(error.message);
+    } finally {
+      setAccountBusy(false);
+    }
+  }
+
+  async function logoutAccount() {
+    try {
+      await apiRequest("/auth/logout", { method: "POST" });
+      setAccount(null);
+      setAccountError("");
+    } catch (error) {
+      setAccountError(error.message);
+    }
+  }
+
   return <section className="my-page"><PageHeading title="마이 BEANMAP" lead="나의 카페와 커피 취향을 모아 보세요." />
-    <div className="profile-card"><div className="profile-avatar"><Icon name="user" size={25} /></div><div><h2>로그인 연결을 준비하고 있어요</h2><p>지금은 찜한 카페가 이 기기에 저장돼요.</p></div></div>
+    {accountState === "loading" ? <div className="profile-card"><div className="profile-avatar"><Icon name="user" size={25} /></div><div><h2>회원 정보를 확인하고 있어요</h2><p>잠시만 기다려 주세요.</p></div></div>
+      : account ? <div className="profile-card my-account-card"><div className="profile-avatar"><Icon name="user" size={25} /></div><div><h2>{account.name}</h2><p>{account.email} · {account.role === "owner" ? "카페 점주" : account.role === "admin" ? "플랫폼 관리자" : "일반 회원"}</p></div><button className="my-account-logout" onClick={logoutAccount}>로그아웃</button></div>
+        : <div className="my-account-panel"><div className="my-account-heading"><div><h2>BEANMAP 회원</h2><p>회원 계정은 찜 목록과 운영 관리를 위한 기본 계정이에요.</p></div><div className="my-account-toggle"><button type="button" className={accountMode === "login" ? "active" : ""} onClick={() => { setAccountMode("login"); setAccountError(""); }}>로그인</button><button type="button" className={accountMode === "register" ? "active" : ""} onClick={() => { setAccountMode("register"); setAccountError(""); }}>회원가입</button></div></div>
+          {accountError && <p className="my-account-error" role="alert">{accountError}</p>}
+          <form className="my-account-form" onSubmit={submitAccount}>
+            {accountMode === "register" && <label className="my-account-field"><span>이름</span><input value={accountName} onChange={(event) => setAccountName(event.target.value)} autoComplete="name" placeholder="이름을 입력해 주세요" required /></label>}
+            <label className="my-account-field"><span>이메일</span><input type="email" value={accountEmail} onChange={(event) => setAccountEmail(event.target.value)} autoComplete="email" placeholder="name@example.com" required /></label>
+            <label className="my-account-field"><span>비밀번호</span><input type="password" value={accountPassword} onChange={(event) => setAccountPassword(event.target.value)} autoComplete={accountMode === "register" ? "new-password" : "current-password"} minLength={accountMode === "register" ? 12 : undefined} placeholder={accountMode === "register" ? "12자 이상 입력해 주세요" : "비밀번호를 입력해 주세요"} required /></label>
+            <button className="button-primary" disabled={accountBusy}>{accountBusy ? "처리 중…" : accountMode === "register" ? "일반 회원으로 가입" : "로그인"}</button>
+          </form>
+        </div>}
+    <a className="owner-entry-link" href="/owner"><span><Icon name="coffee" size={19} /><span><strong>카페 사장님이신가요?</strong><small>점주 페이지에서 카페와 원두를 관리해요.</small></span></span><Icon name="chevron" size={17} /></a>
     <div className="my-menu-list"><button onClick={onGoBeans}><span className="my-menu-icon"><Icon name="cart" size={18} /></span><span><strong>장바구니</strong><small>{cartCount ? `${cartCount}개 · 결제 연결 전` : "담은 원두가 없어요"}</small></span><Icon name="chevron" size={17} /></button><button disabled><span className="my-menu-icon"><Icon name="coffee" size={18} /></span><span><strong>커피 기록</strong><small>기록 기능을 준비하고 있어요</small></span></button><button disabled><span className="my-menu-icon"><Icon name="spark" size={18} /></span><span><strong>나의 취향</strong><small>취향 저장 기능을 준비하고 있어요</small></span></button></div>
     <div className="results-heading saved-heading"><h2>찜한 카페</h2><span>{saved.length}곳</span></div>
-    {saved.length ? <div className="saved-list">{saved.map((cafe) => <button className="saved-row" key={cafe.id} onClick={() => onOpenCafe(cafe)}><span className="saved-place-art"><Icon name="pin" size={19} /></span><span><strong>{cafe.name}</strong><small>{cafe.roadAddress || cafe.address || "카카오 주소 미등록"}</small></span><Icon name="chevron" size={17} /></button>)}</div> : <EmptyState title="아직 찜한 카페가 없어요" body="마음에 드는 곳을 발견하면 하트로 저장해 두세요." />}
-    <p className="content-disclaimer">찜 목록은 현재 사용 중인 브라우저에 저장돼요. 회원 계정과 주문 내역은 아직 연결되지 않았어요.</p>
+    {saved.length ? <div className="saved-list">{saved.map((cafe) => <button className="saved-row" key={cafe.id} onClick={() => onOpenCafe(cafe)}><span className="saved-place-art"><KakaoPlaceMap cafe={cafe} /></span><span><strong>{cafe.name}</strong><small>{cafe.roadAddress || cafe.address || "카카오 주소 미등록"}</small></span><Icon name="chevron" size={17} /></button>)}</div> : <EmptyState title="아직 찜한 카페가 없어요" body="마음에 드는 곳을 발견하면 하트로 저장해 두세요." />}
+    <p className="content-disclaimer">찜 목록은 현재 사용 중인 브라우저에 저장돼요. 주문과 결제는 아직 연결되지 않았어요.</p>
   </section>;
 }
 
@@ -379,11 +442,11 @@ function CafeDetail({ cafe, beans, favorite, onBack, onFavorite, onOpenBean }) {
   const ownerTags = profile?.tags || cafe.tags || [];
   const address = cafe.roadAddress || cafe.address || "주소를 확인할 수 없어요.";
   return <section className="detail-page cafe-detail"><BackHeading label="카페 정보" onBack={onBack} right={<button className={"icon-button" + (favorite ? " selected" : "")} onClick={onFavorite} aria-label={favorite ? "찜 해제" : "카페 찜하기"}><Icon name="heart" size={19} /></button>} />
-    <div className="detail-hero live-place-hero"><div className="detail-place-art"><Icon name="pin" size={42} /><span>{cafe.category || "카카오 장소"}</span></div></div>
-    <div className="detail-overview"><span className="district-label">{cafe.category || "카카오 장소"}</span><h1>{cafe.name}</h1><p>{profile?.description || "점주가 카페 소개를 아직 등록하지 않았어요."}</p>{ownerTags.length > 0 && <div className="detail-tags">{ownerTags.map((tag) => <span className="tag" key={tag}>{tag}</span>)}</div>}</div>
-    <div className="detail-facts"><div><span>주소</span><strong>{address}</strong><small>카카오 장소 정보</small></div><div><span>전화번호</span><strong>{cafe.phone || "카카오에 등록된 번호가 없어요."}</strong><small>{cafe.phone ? "전화 앱에서 매장에 문의할 수 있어요." : "최신 연락처는 지도에서 확인해 주세요."}</small></div><div><span>영업 시간</span><strong>{displayHours(profile?.openingHours)}</strong><small>{profile ? "점주 등록 정보 · 방문 전 매장에 확인해 주세요." : "점주 등록 정보 없음"}</small></div></div>
+    <div className="detail-hero live-place-hero"><KakaoPlaceMap cafe={cafe} /></div>
+    <div className="detail-overview"><span className="district-label">{cafe.kakaoCategory || cafe.category || "카카오 장소"}</span><h1>{cafe.name}</h1><p>{profile?.description || "점주 등록 전까지 카카오맵 장소 정보를 표시해요."}</p>{ownerTags.length > 0 && <div className="detail-tags">{ownerTags.map((tag) => <span className="tag" key={tag}>{tag}</span>)}</div>}</div>
+    <div className="detail-facts"><div><span>카테고리</span><strong>{cafe.kakaoCategory || cafe.category || "카페"}</strong><small>카카오 장소 정보</small></div>{cafe.roadAddress && <div><span>도로명 주소</span><strong>{cafe.roadAddress}</strong><small>카카오 장소 정보</small></div>}{(!cafe.roadAddress || (cafe.address && cafe.address !== cafe.roadAddress)) && <div><span>{cafe.roadAddress ? "지번 주소" : "주소"}</span><strong>{cafe.address || address}</strong><small>카카오 장소 정보</small></div>}<div><span>전화번호</span><strong>{cafe.phone || "카카오에 등록된 번호가 없어요."}</strong><small>{cafe.phone ? "카카오 장소 정보" : "최신 연락처는 지도에서 확인해 주세요."}</small></div><div><span>영업 시간</span><strong>{displayHours(profile?.openingHours)}</strong><small>{profile ? "점주 등록 정보 · 방문 전 매장에 확인해 주세요." : "점주 등록 정보 없음"}</small></div></div>
     <div className="trust-panel"><Icon name="pin" size={18} /><div><strong>장소 정보는 카카오맵에서 확인하세요</strong><p>주소와 연락처는 카카오 검색 결과, 소개·영업 시간·원두는 점주가 공개한 정보예요. 영업 여부와 최신 운영 시간은 방문 전에 확인해 주세요.</p></div></div>
-    {cafe.placeUrl && <a className="button-primary full kakao-map-link" href={cafe.placeUrl} target="_blank" rel="noreferrer">카카오맵에서 열기<Icon name="arrow" size={17} /></a>}
+    {cafe.placeUrl && <a className="button-primary full kakao-map-link" href={cafe.placeUrl} target="_blank" rel="noreferrer">카카오맵에서 사진·장소 정보 보기<Icon name="arrow" size={17} /></a>}
     <div className="detail-section-head"><div><h2>이 카페와 연결된 원두</h2><p>점주가 이 카페에 연결해 공개한 원두예요.</p></div></div>
     {beans.length ? beans.map((bean) => <button className="linked-bean-card" key={bean.id} onClick={() => onOpenBean(bean)}>{bean.image ? <img src={bean.image} alt="" /> : <span className="linked-bean-placeholder"><Icon name="bean" size={23} /></span>}<div><span>{bean.roaster || "로스터리 미등록"}</span><h3>{bean.name}</h3><p>{bean.notes || "맛 정보 미등록"}</p><strong>{formatPrice(bean.price)} <small>· {formatWeight(bean.weightGrams)}</small></strong></div><Icon name="chevron" size={18} /></button>)
       : <p className="muted-copy no-linked-bean">아직 공개된 원두가 연결되지 않았어요.</p>}
@@ -415,6 +478,13 @@ function CartPage({ lines, onBack, onQuantity, onBrowse, total }) {
     <PageHeading title="장바구니" lead="점주가 공개한 원두를 임시로 담아둘 수 있어요." />
     {lines.length ? <><div className="cart-demo-note"><Icon name="spark" size={16} />결제와 주문은 아직 연결되지 않았어요.</div><div className="cart-lines">{lines.map(({ bean, quantity }) => <article className="cart-line" key={bean.id}>{bean.image ? <img src={bean.image} alt="" /> : <span className="cart-bean-placeholder"><Icon name="bean" size={25} /></span>}<div className="cart-line-copy"><span>{bean.roaster || "로스터리 미등록"}</span><h3>{bean.name}</h3><strong>{formatPrice(bean.price)}</strong><div className="quantity-stepper"><button onClick={() => onQuantity(bean.id, -1)} aria-label={bean.name + " 수량 줄이기"}><Icon name="minus" size={15} /></button><span>{quantity}</span><button onClick={() => onQuantity(bean.id, 1)} aria-label={bean.name + " 수량 늘리기"}><Icon name="plus" size={15} /></button></div></div></article>)}</div><div className="cart-total"><span>상품 합계</span><strong>{total === null ? "가격 미등록" : formatPrice(total)}</strong><small>배송비와 최종 결제 금액은 주문 기능 연결 후 계산돼요.</small></div><button className="button-primary full checkout-button" disabled>결제 기능 연결 후 주문할 수 있어요</button></> : <EmptyState title="장바구니가 비어 있어요" body="가격이 등록된 원두를 담으면 이곳에서 확인할 수 있어요." action={onBrowse} label="원두 둘러보기" />}
   </section>;
+}
+
+function App() {
+  const path = window.location.pathname;
+  if (path === "/admin" || path.startsWith("/admin/")) return <BusinessOps />;
+  if (path === "/owner" || path.startsWith("/owner/")) return <BusinessOps />;
+  return <CustomerApp />;
 }
 
 export default App;

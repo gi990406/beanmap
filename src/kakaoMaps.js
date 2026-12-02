@@ -83,7 +83,8 @@ export function loadKakaoMaps(apiKey = kakaoMapKey) {
 }
 
 export function normalizeKakaoPlace(place) {
-  const address = place.road_address_name || place.address_name || "주소 정보 없음";
+  const address = place.address_name || place.road_address_name || "주소 정보 없음";
+  const kakaoCategory = place.category_name || place.category_group_name || "";
   const distanceMeters = Number(place.distance);
 
   return {
@@ -92,7 +93,8 @@ export function normalizeKakaoPlace(place) {
     isKakaoPlace: true,
     name: place.place_name || "이름 없는 장소",
     district: address,
-    subtitle: place.category_name || place.category_group_name || "카페",
+    subtitle: kakaoCategory || "카페",
+    kakaoCategory,
     category: place.category_name?.split(" > ").at(-1) || place.category_group_name || "카페",
     address,
     roadAddress: place.road_address_name || "",

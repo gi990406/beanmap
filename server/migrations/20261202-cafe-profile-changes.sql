@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS cafe_profile_changes (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  cafe_id BIGINT UNSIGNED NOT NULL,
+  requested_by BIGINT UNSIGNED NOT NULL,
+  intro TEXT NOT NULL,
+  opening_hours JSON NULL,
+  tags JSON NULL,
+  status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+  review_note VARCHAR(500) NOT NULL DEFAULT '',
+  reviewed_by BIGINT UNSIGNED NULL,
+  requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  reviewed_at TIMESTAMP NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY cafe_profile_changes_pending (cafe_id, status, id),
+  KEY cafe_profile_changes_requester (requested_by, requested_at),
+  CONSTRAINT cafe_profile_changes_cafe_fk FOREIGN KEY (cafe_id) REFERENCES cafes (id) ON DELETE CASCADE,
+  CONSTRAINT cafe_profile_changes_requester_fk FOREIGN KEY (requested_by) REFERENCES users (id) ON DELETE RESTRICT,
+  CONSTRAINT cafe_profile_changes_reviewer_fk FOREIGN KEY (reviewed_by) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
