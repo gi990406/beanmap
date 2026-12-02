@@ -1,5 +1,6 @@
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import mysql from "mysql2/promise";
 
@@ -7,6 +8,8 @@ const scrypt = promisify(scryptCallback);
 const port = Number(process.env.PORT || 8787);
 const cookieName = "beanmap_session";
 const sessionLifetimeSeconds = 60 * 60 * 24 * 14;
+const ownerDocumentMaxBytes = 5 * 1024 * 1024;
+const ownerDocumentMimeTypes = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 const allowedOrigins = new Set((process.env.WEB_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173")
   .split(",").map((origin) => origin.trim()).filter(Boolean));
 const cookieSecure = process.env.COOKIE_SECURE === "true";
@@ -16,6 +19,9 @@ const pool = mysql.createPool({
   database: process.env.DB_NAME || "beanmap",
   user: process.env.DB_USER || "beanmap",
   password: process.env.DB_PASSWORD || "",
+  serverPublicKey: process.env.DB_SERVER_PUBLIC_KEY_PATH
+    ? readFileSync(process.env.DB_SERVER_PUBLIC_KEY_PATH)
+    : undefined,
   waitForConnections: true,
   connectionLimit: 10,
   queueLimit: 0,
@@ -174,6 +180,43 @@ function normalizeEmail(value) {
   return email;
 }
 
+function normalizeAdminId(value) {
+  const loginId = String(value || "").trim().toLocaleLowerCase("en-US");
+  if (!/^[a-z0-9][a-z0-9._-]{2,63}$/.test(loginId)) {
+    throw new HttpError(400, "관리자 아이디는 영문, 숫자, 점, 밑줄, 하이픈을 사용해 3~64자로 입력해 주세요.");
+  }
+  return loginId;
+}
+
+function ownerBusinessDocumentInput(value) {
+  if (value === null || value === undefined) return null;
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, "사업자등록증 파일을 확인해 주세요.");
+
+  const fileName = requiredText(value.fileName, "파일 이름", 255).replace(/[\u0000-\u001f\u007f/\\]/g, "_");
+  const mimeType = String(value.mimeType || "").trim().toLocaleLowerCase("en-US");
+  if (!ownerDocumentMimeTypes.has(mimeType)) throw new HttpError(400, "JPG, PNG, WebP 이미지 또는 PDF 파일을 첨부해 주세요.");
+
+  const dataUrl = String(value.dataUrl || "");
+  const match = /^data:([^;,]+);base64,((?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?)$/.exec(dataUrl);
+  if (!match || match[1] !== mimeType) throw new HttpError(400, "사업자등록증 파일을 읽지 못했어요. 다시 첨부해 주세요.");
+
+  const content = Buffer.from(match[2], "base64");
+  if (!content.length || content.length > ownerDocumentMaxBytes || Number(value.size) !== content.length) {
+    throw new HttpError(400, "사업자등록증은 5MB 이하 파일로 첨부해 주세요.");
+  }
+
+  const validSignature = mimeType === "image/jpeg"
+    ? content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff
+    : mimeType === "image/png"
+      ? content.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+      : mimeType === "image/webp"
+        ? content.length >= 12 && content.toString("ascii", 0, 4) === "RIFF" && content.toString("ascii", 8, 12) === "WEBP"
+        : content.toString("ascii", 0, 5) === "%PDF-";
+  if (!validSignature) throw new HttpError(400, "파일 형식을 확인해 주세요. 이미지 또는 PDF 원본을 첨부해 주세요.");
+
+  return { fileName, mimeType, content };
+}
+
 function requiredText(value, label, maxLength = 180) {
   const text = String(value ?? "").trim();
   if (!text || text.length > maxLength) throw new HttpError(400, `${label}을(를) 확인해 주세요.`);
@@ -211,6 +254,20 @@ function mapCafe(row, extra = {}) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...extra,
+  };
+}
+
+function mapCafeProfileChange(row) {
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    description: row.intro || "",
+    openingHours: jsonValue(row.opening_hours, ""),
+    tags: jsonValue(row.tags, []),
+    status: row.status,
+    reviewNote: row.review_note || "",
+    requestedAt: row.requested_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -296,7 +353,7 @@ async function requireOwnerMembership(userId, cafeId) {
      WHERE cm.cafe_id = ? AND cm.user_id = ? LIMIT 1`,
     [cafeId, userId],
   );
-  if (!rows[0] || rows[0].membership_status === "rejected") throw new HttpError(403, "이 카페를 관리할 권한이 없어요.");
+  if (!rows[0] || rows[0].membership_status !== "active") throw new HttpError(403, "관리자 승인 후 카페를 관리할 수 있어요.");
   return rows[0];
 }
 
@@ -449,12 +506,31 @@ async function ownerCafeDetails(cafeId, userId) {
   const access = await requireOwnerMembership(userId, cafeId);
   const [rows] = await pool.execute("SELECT * FROM cafes WHERE id = ? LIMIT 1", [cafeId]);
   if (!rows[0]) throw new HttpError(404, "카페 정보를 찾지 못했어요.");
+  const [profileChanges] = await pool.execute(
+    "SELECT * FROM cafe_profile_changes WHERE cafe_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1",
+    [cafeId],
+  );
   const beans = await cafeBeans([cafeId], { ownerUserId: userId });
   return mapCafe(rows[0], {
     membershipStatus: access.membership_status,
     membershipRole: access.membership_role,
+    pendingProfileChange: mapCafeProfileChange(profileChanges[0]),
     beans: beans.get(String(cafeId)) || [],
   });
+}
+
+async function requireOwnerBeanAccess(userId, beanId) {
+  const [owned] = await pool.execute(
+    "SELECT id FROM beans WHERE id = ? AND owner_user_id = ? LIMIT 1",
+    [beanId, userId],
+  );
+  if (!owned[0]) throw new HttpError(404, "수정할 원두를 찾지 못했어요.");
+  const [access] = await pool.execute(
+    `SELECT 1 FROM cafe_beans cb JOIN cafe_memberships cm ON cm.cafe_id = cb.cafe_id
+     WHERE cb.bean_id = ? AND cm.user_id = ? AND cm.status = 'active' LIMIT 1`,
+    [beanId, userId],
+  );
+  if (!access[0]) throw new HttpError(403, "관리자 승인된 카페와 연결된 원두만 관리할 수 있어요.");
 }
 
 async function adminCafeRows(url) {
@@ -505,20 +581,26 @@ async function handleApi(req, res) {
 
   if (path === "/api/auth/login" && req.method === "POST") {
     const body = await requestBody(req);
-    const email = normalizeEmail(body.email);
-    loginRateLimit(req, email);
-    const [rows] = await pool.execute(
-      "SELECT id, email, display_name, role, status, password_hash, created_at FROM users WHERE email = ? LIMIT 1",
-      [email],
-    );
+    const isAdminLogin = body.loginId !== undefined;
+    const loginKey = isAdminLogin ? normalizeAdminId(body.loginId) : normalizeEmail(body.email);
+    loginRateLimit(req, loginKey);
+    const [rows] = isAdminLogin
+      ? await pool.execute(
+        "SELECT id, email, display_name, role, status, password_hash, created_at FROM users WHERE login_id = ? AND role = 'admin' LIMIT 1",
+        [loginKey],
+      )
+      : await pool.execute(
+        "SELECT id, email, display_name, role, status, password_hash, created_at FROM users WHERE email = ? AND role <> 'admin' LIMIT 1",
+        [loginKey],
+      );
     const user = rows[0];
     if (!user || !await passwordMatches(String(body.password || ""), user.password_hash)) {
-      loginRateLimit(req, email, true);
-      throw new HttpError(401, "이메일 또는 비밀번호를 확인해 주세요.");
+      loginRateLimit(req, loginKey, true);
+      throw new HttpError(401, isAdminLogin ? "아이디 또는 비밀번호를 확인해 주세요." : "이메일 또는 비밀번호를 확인해 주세요.");
     }
     if (user.status !== "active") throw new HttpError(403, "현재 사용할 수 없는 계정이에요. 관리자에게 문의해 주세요.");
     await createSession(user.id, res);
-    loginRateLimit(req, email, false);
+    loginRateLimit(req, loginKey, false);
     return json(res, 200, { user: publicUser(user) });
   }
 
@@ -537,14 +619,22 @@ async function handleApi(req, res) {
   }
 
   if (path === "/api/auth/register-owner" && req.method === "POST") {
-    const body = await requestBody(req);
+    const body = await requestBody(req, 8 * 1024 * 1024);
     const place = placeInput(body.place);
+    const businessDocument = ownerBusinessDocumentInput(body.businessDocument);
     const connection = await pool.getConnection();
     let user;
     let cafe;
     try {
       await connection.beginTransaction();
       user = await registerUser({ email: body.email, password: body.password, name: body.name, role: "owner" }, connection);
+      if (businessDocument) {
+        await connection.execute(
+          `INSERT INTO owner_business_documents (user_id, file_name, mime_type, file_size, file_content)
+           VALUES (?, ?, ?, ?, ?)`,
+          [user.id, businessDocument.fileName, businessDocument.mimeType, businessDocument.content.length, businessDocument.content],
+        );
+      }
       cafe = await insertOwnerClaim(connection, user.id, place);
       await connection.commit();
     } catch (error) {
@@ -624,12 +714,23 @@ async function handleApi(req, res) {
        ORDER BY cm.requested_at DESC`,
       [user.id],
     );
+    const [profileChanges] = await pool.execute(
+      `SELECT change_rows.* FROM cafe_profile_changes change_rows
+       JOIN (
+         SELECT cafe_id, MAX(id) AS latest_id FROM cafe_profile_changes
+         WHERE status = 'pending' AND cafe_id IN (SELECT cafe_id FROM cafe_memberships WHERE user_id = ? AND status = 'active')
+         GROUP BY cafe_id
+       ) latest ON latest.latest_id = change_rows.id`,
+      [user.id],
+    );
+    const profileChangesByCafe = new Map(profileChanges.map((change) => [String(change.cafe_id), mapCafeProfileChange(change)]));
     const beans = await cafeBeans(rows.map((row) => row.id), { ownerUserId: user.id });
     return json(res, 200, { cafes: rows.map((row) => mapCafe(row, {
       membershipStatus: row.membership_status,
       membershipRole: row.membership_role,
       reviewNote: row.review_note,
-      beans: beans.get(String(row.id)) || [],
+      pendingProfileChange: profileChangesByCafe.get(String(row.id)) || null,
+      beans: row.membership_status === "active" ? beans.get(String(row.id)) || [] : [],
     })) });
   }
 
@@ -663,25 +764,50 @@ async function handleApi(req, res) {
     const cafeId = positiveId(ownerCafeMatch[1], "카페");
     await requireOwnerMembership(user.id, cafeId);
     const body = await requestBody(req);
-    const updates = [];
-    const values = [];
-    if (Object.hasOwn(body, "intro")) {
-      updates.push("intro = ?");
-      values.push(optionalText(body.intro, "카페 소개", 3000));
+    const submittedFields = ["intro", "openingHours", "tags"].filter((field) => Object.hasOwn(body, field));
+    if (!submittedFields.length) throw new HttpError(400, "수정할 카페 정보를 입력해 주세요.");
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [cafes] = await connection.execute("SELECT * FROM cafes WHERE id = ? FOR UPDATE", [cafeId]);
+      if (!cafes[0]) throw new HttpError(404, "카페 정보를 찾지 못했어요.");
+      const [pendingRows] = await connection.execute(
+        "SELECT * FROM cafe_profile_changes WHERE cafe_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1 FOR UPDATE",
+        [cafeId],
+      );
+      const base = pendingRows[0] || cafes[0];
+      const intro = Object.hasOwn(body, "intro")
+        ? optionalText(body.intro, "카페 소개", 3000)
+        : base.intro || "";
+      const openingHours = Object.hasOwn(body, "openingHours")
+        ? body.openingHours === null || body.openingHours === "" ? null : JSON.stringify(body.openingHours)
+        : base.opening_hours === null ? null : JSON.stringify(jsonValue(base.opening_hours, null));
+      let tags = base.tags === null ? [] : jsonValue(base.tags, []);
+      if (Object.hasOwn(body, "tags")) {
+        if (!Array.isArray(body.tags) || body.tags.length > 20) throw new HttpError(400, "카페 태그를 확인해 주세요.");
+        tags = [...new Set(body.tags.map((tag) => requiredText(tag, "카페 태그", 40)))];
+      }
+      const tagsJson = JSON.stringify(tags);
+      if (pendingRows[0]) {
+        await connection.execute(
+          `UPDATE cafe_profile_changes SET requested_by = ?, intro = ?, opening_hours = ?, tags = ?,
+           review_note = '', reviewed_by = NULL, reviewed_at = NULL WHERE id = ?`,
+          [user.id, intro, openingHours, tagsJson, pendingRows[0].id],
+        );
+      } else {
+        await connection.execute(
+          `INSERT INTO cafe_profile_changes (cafe_id, requested_by, intro, opening_hours, tags)
+           VALUES (?, ?, ?, ?, ?)`,
+          [cafeId, user.id, intro, openingHours, tagsJson],
+        );
+      }
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
-    if (Object.hasOwn(body, "openingHours")) {
-      updates.push("opening_hours = ?");
-      values.push(body.openingHours === null || body.openingHours === "" ? null : JSON.stringify(body.openingHours));
-    }
-    if (Object.hasOwn(body, "tags")) {
-      if (!Array.isArray(body.tags) || body.tags.length > 20) throw new HttpError(400, "카페 태그를 확인해 주세요.");
-      const tags = body.tags.map((tag) => requiredText(tag, "카페 태그", 40));
-      updates.push("tags = ?");
-      values.push(JSON.stringify([...new Set(tags)]));
-    }
-    if (!updates.length) throw new HttpError(400, "수정할 카페 정보를 입력해 주세요.");
-    values.push(cafeId);
-    await pool.execute(`UPDATE cafes SET ${updates.join(", ")} WHERE id = ?`, values);
     return json(res, 200, { cafe: await ownerCafeDetails(cafeId, user.id) });
   }
 
@@ -723,10 +849,9 @@ async function handleApi(req, res) {
   if (ownerBeanMatch && req.method === "PATCH") {
     requireRole(user, "owner");
     const beanId = positiveId(ownerBeanMatch[1], "원두");
+    await requireOwnerBeanAccess(user.id, beanId);
     const body = await requestBody(req);
     const bean = beanInput(body, { allowStatus: false });
-    const [found] = await pool.execute("SELECT id FROM beans WHERE id = ? AND owner_user_id = ?", [beanId, user.id]);
-    if (!found.length) throw new HttpError(404, "수정할 원두를 찾지 못했어요.");
     await pool.execute(
       `UPDATE beans SET name = ?, roaster = ?, notes = ?, origin = ?, process = ?, roast_profile = ?,
        weight_grams = ?, price_krw = ?, image_url = ?, status = 'draft' WHERE id = ? AND owner_user_id = ?`,
@@ -758,8 +883,41 @@ async function handleApi(req, res) {
 
   if (path === "/api/owner/beans" && req.method === "GET") {
     requireRole(user, "owner");
-    const [rows] = await pool.execute("SELECT * FROM beans WHERE owner_user_id = ? ORDER BY updated_at DESC", [user.id]);
-    return json(res, 200, { beans: rows.map((row) => mapBean(row)) });
+    const [rows] = await pool.execute(
+      `SELECT b.*, c.id AS related_cafe_id, c.kakao_place_id AS related_place_id,
+       c.place_name AS related_cafe_name, c.address AS related_cafe_address,
+       c.status AS related_cafe_status, cm.status AS related_membership_status,
+       cb.status AS related_link_status
+       FROM beans b
+       LEFT JOIN cafe_beans cb ON cb.bean_id = b.id
+       LEFT JOIN cafes c ON c.id = cb.cafe_id
+       LEFT JOIN cafe_memberships cm ON cm.cafe_id = c.id AND cm.user_id = b.owner_user_id AND cm.status = 'active'
+       WHERE b.owner_user_id = ? AND (c.id IS NULL OR cm.id IS NOT NULL)
+       AND EXISTS (
+         SELECT 1 FROM cafe_beans owned_links JOIN cafe_memberships active_memberships
+           ON active_memberships.cafe_id = owned_links.cafe_id AND active_memberships.user_id = b.owner_user_id
+         WHERE owned_links.bean_id = b.id AND active_memberships.status = 'active'
+       )
+       ORDER BY b.updated_at DESC, c.place_name`,
+      [user.id],
+    );
+    const grouped = new Map();
+    for (const row of rows) {
+      const id = String(row.id);
+      if (!grouped.has(id)) grouped.set(id, { ...mapBean(row), cafes: [] });
+      if (row.related_cafe_id !== null) {
+        grouped.get(id).cafes.push({
+          id: String(row.related_cafe_id),
+          kakaoPlaceId: String(row.related_place_id),
+          name: row.related_cafe_name,
+          address: row.related_cafe_address,
+          cafeStatus: row.related_cafe_status,
+          membershipStatus: row.related_membership_status,
+          linkStatus: row.related_link_status,
+        });
+      }
+    }
+    return json(res, 200, { beans: [...grouped.values()] });
   }
 
   if (path === "/api/admin/overview" && req.method === "GET") {
@@ -795,6 +953,7 @@ async function handleApi(req, res) {
       filters.push("u.status = ?");
       values.push(status);
     }
+    filters.push("u.role IN ('owner', 'customer')");
     const where = filters.length ? `WHERE ${filters.join(" AND ")}` : "";
     const [rows] = await pool.execute(
       `SELECT u.id, u.email, u.display_name, u.role, u.status, u.created_at,
@@ -828,7 +987,9 @@ async function handleApi(req, res) {
       : "pending";
     const [rows] = await pool.execute(
       `SELECT cm.id, cm.cafe_id, cm.user_id, cm.role, cm.status, cm.review_note, cm.requested_at, cm.reviewed_at,
-       u.display_name, u.email, c.kakao_place_id, c.place_name, c.address, c.status AS cafe_status
+       u.display_name, u.email, c.kakao_place_id, c.place_name, c.address,
+       c.place_url, c.status AS cafe_status,
+       EXISTS (SELECT 1 FROM owner_business_documents d WHERE d.user_id = cm.user_id) AS business_document_available
        FROM cafe_memberships cm JOIN users u ON u.id = cm.user_id JOIN cafes c ON c.id = cm.cafe_id
        WHERE cm.status = ? ORDER BY cm.requested_at DESC LIMIT 200`,
       [status],
@@ -842,6 +1003,7 @@ async function handleApi(req, res) {
       role: row.role,
       status: row.status,
       note: row.review_note,
+      businessDocumentAvailable: Boolean(row.business_document_available),
       requestedAt: row.requested_at,
       reviewedAt: row.reviewed_at,
       cafe: {
@@ -849,9 +1011,34 @@ async function handleApi(req, res) {
         kakaoPlaceId: row.kakao_place_id,
         name: row.place_name,
         address: row.address,
+        placeUrl: row.place_url,
         status: row.cafe_status,
       },
     })) });
+  }
+
+  const adminClaimDocumentMatch = path.match(/^\/api\/admin\/claims\/(\d+)\/business-document$/);
+  if (adminClaimDocumentMatch && req.method === "GET") {
+    requireRole(user, "admin");
+    const claimId = positiveId(adminClaimDocumentMatch[1], "점주 요청");
+    const [rows] = await pool.execute(
+      `SELECT d.file_name, d.mime_type, d.file_size, d.file_content
+       FROM cafe_memberships cm JOIN owner_business_documents d ON d.user_id = cm.user_id
+       WHERE cm.id = ? LIMIT 1`,
+      [claimId],
+    );
+    const document = rows[0];
+    if (!document) throw new HttpError(404, "첨부된 사업자등록증을 찾지 못했어요.");
+    const fallbackName = document.file_name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+    res.writeHead(200, {
+      "Content-Type": document.mime_type,
+      "Content-Length": Number(document.file_size),
+      "Content-Disposition": `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodeURIComponent(document.file_name)}`,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+    });
+    return res.end(document.file_content);
   }
 
   const adminClaimReviewMatch = path.match(/^\/api\/admin\/claims\/(\d+)\/review$/);
@@ -899,17 +1086,62 @@ async function handleApi(req, res) {
     if (!rows[0]) throw new HttpError(404, "카페 정보를 찾지 못했어요.");
     const beans = await cafeBeans([cafeId], { includeInactive: true });
     const [memberships] = await pool.execute(
-      `SELECT cm.id, cm.role, cm.status, cm.review_note, u.id AS user_id, u.display_name, u.email
+      `SELECT cm.id, cm.role, cm.status, cm.review_note, u.id AS user_id, u.display_name, u.email,
+       u.status AS user_status
        FROM cafe_memberships cm JOIN users u ON u.id = cm.user_id WHERE cm.cafe_id = ? ORDER BY cm.requested_at DESC`,
+      [cafeId],
+    );
+    const [profileChanges] = await pool.execute(
+      "SELECT * FROM cafe_profile_changes WHERE cafe_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1",
       [cafeId],
     );
     return json(res, 200, { cafe: mapCafe(rows[0], {
       beans: beans.get(String(cafeId)) || [],
+      pendingProfileChange: mapCafeProfileChange(profileChanges[0]),
       memberships: memberships.map((item) => ({
         id: String(item.id), userId: String(item.user_id), role: item.role, status: item.status,
-        reviewNote: item.review_note, name: item.display_name, email: item.email,
+        reviewNote: item.review_note, name: item.display_name, email: item.email, userStatus: item.user_status,
       })),
     }) });
+  }
+
+  const adminCafeProfileMatch = path.match(/^\/api\/admin\/cafes\/(\d+)\/profile-change$/);
+  if (adminCafeProfileMatch && req.method === "PATCH") {
+    requireRole(user, "admin");
+    const cafeId = positiveId(adminCafeProfileMatch[1], "카페");
+    const body = await requestBody(req);
+    if (!["approve", "reject"].includes(body.decision)) throw new HttpError(400, "승인 또는 반려를 선택해 주세요.");
+    const reviewNote = optionalText(body.reviewNote || "", "검토 메모", 500);
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [cafes] = await connection.execute("SELECT id FROM cafes WHERE id = ? FOR UPDATE", [cafeId]);
+      if (!cafes[0]) throw new HttpError(404, "카페 정보를 찾지 못했어요.");
+      const [changes] = await connection.execute(
+        "SELECT * FROM cafe_profile_changes WHERE cafe_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1 FOR UPDATE",
+        [cafeId],
+      );
+      const change = changes[0];
+      if (!change) throw new HttpError(409, "검토할 카페 정보 변경 요청이 없어요.");
+      if (body.decision === "approve") {
+        await connection.execute(
+          "UPDATE cafes SET intro = ?, opening_hours = ?, tags = ? WHERE id = ?",
+          [change.intro, change.opening_hours === null ? null : JSON.stringify(jsonValue(change.opening_hours, null)), change.tags === null ? null : JSON.stringify(jsonValue(change.tags, [])), cafeId],
+        );
+      }
+      await connection.execute(
+        `UPDATE cafe_profile_changes SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = UTC_TIMESTAMP()
+         WHERE id = ?`,
+        [body.decision === "approve" ? "approved" : "rejected", reviewNote, user.id, change.id],
+      );
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+    return json(res, 200, { status: body.decision === "approve" ? "approved" : "rejected" });
   }
 
   if (adminCafeMatch && req.method === "PATCH") {
@@ -964,9 +1196,26 @@ async function handleApi(req, res) {
        JOIN users u ON u.id = b.owner_user_id ${where} ORDER BY b.updated_at DESC LIMIT 200`,
       values,
     );
-    return json(res, 200, { beans: rows.map((row) => mapBean(row, {
-      owner: { name: row.owner_name, email: row.owner_email },
-    })) });
+    const beans = await Promise.all(rows.map(async (row) => {
+      const [links] = await pool.execute(
+        `SELECT c.id, c.kakao_place_id, c.place_name, c.address, c.status AS cafe_status,
+         cb.status AS link_status FROM cafe_beans cb JOIN cafes c ON c.id = cb.cafe_id
+         WHERE cb.bean_id = ? ORDER BY c.place_name`,
+        [row.id],
+      );
+      return mapBean(row, {
+        owner: { name: row.owner_name, email: row.owner_email },
+        cafes: links.map((cafe) => ({
+          id: String(cafe.id),
+          kakaoPlaceId: String(cafe.kakao_place_id),
+          name: cafe.place_name,
+          address: cafe.address || "",
+          status: cafe.cafe_status,
+          linkStatus: cafe.link_status,
+        })),
+      });
+    }));
+    return json(res, 200, { beans });
   }
 
   const adminBeanMatch = path.match(/^\/api\/admin\/beans\/(\d+)$/);
@@ -1031,7 +1280,7 @@ async function handleApi(req, res) {
       customerEmail: row.customer_email || "",
       createdAt: row.created_at,
       updatedAt: row.updated_at,
-    })), gatewayConfigured: Boolean(process.env.PAYMENT_PROVIDER) });
+    })), gatewayConfigured: false });
   }
 
   const adminPaymentMatch = path.match(/^\/api\/admin\/payments\/(\d+)$/);
@@ -1064,30 +1313,65 @@ const server = createServer(async (req, res) => {
   }
 });
 
+async function ensureAdminLoginSchema() {
+  const [columns] = await pool.execute(
+    "SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'login_id' LIMIT 1",
+  );
+  if (!columns.length) await pool.query("ALTER TABLE users ADD COLUMN login_id VARCHAR(64) NULL AFTER email");
+
+  const [indexes] = await pool.execute(
+    "SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND INDEX_NAME = 'users_login_id_unique' LIMIT 1",
+  );
+  if (!indexes.length) await pool.query("CREATE UNIQUE INDEX users_login_id_unique ON users (login_id)");
+}
+
+async function ensureOwnerBusinessDocumentSchema() {
+  await pool.query(`CREATE TABLE IF NOT EXISTS owner_business_documents (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id BIGINT UNSIGNED NOT NULL,
+    file_name VARCHAR(255) NOT NULL,
+    mime_type VARCHAR(100) NOT NULL,
+    file_size INT UNSIGNED NOT NULL,
+    file_content MEDIUMBLOB NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY owner_business_documents_user_unique (user_id),
+    CONSTRAINT owner_business_documents_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
+}
+
 async function ensureAdmin() {
+  const loginId = normalizeAdminId(process.env.ADMIN_ID);
   const email = normalizeEmail(process.env.ADMIN_EMAIL);
   const password = process.env.ADMIN_PASSWORD || "";
   if (password.length < 12) throw new Error("ADMIN_PASSWORD must be at least 12 characters.");
   const [rows] = await pool.execute("SELECT id, role FROM users WHERE email = ? LIMIT 1", [email]);
   if (rows[0]) {
     if (rows[0].role !== "admin") throw new Error("ADMIN_EMAIL already belongs to a non-admin account.");
+    const [matches] = await pool.execute("SELECT id FROM users WHERE login_id = ? LIMIT 1", [loginId]);
+    if (matches[0] && String(matches[0].id) !== String(rows[0].id)) throw new Error("ADMIN_ID is already in use by another account.");
+    await pool.execute("UPDATE users SET login_id = ? WHERE id = ?", [loginId, rows[0].id]);
     return;
   }
+  const [matches] = await pool.execute("SELECT id FROM users WHERE login_id = ? LIMIT 1", [loginId]);
+  if (matches.length) throw new Error("ADMIN_ID is already in use by another account.");
   const passwordHash = await passwordDigest(password);
   await pool.execute(
-    "INSERT INTO users (email, password_hash, display_name, role, status) VALUES (?, ?, 'BEANMAP 관리자', 'admin', 'active')",
-    [email, passwordHash],
+    "INSERT INTO users (email, login_id, password_hash, display_name, role, status) VALUES (?, ?, ?, 'BEANMAP 관리자', 'admin', 'active')",
+    [email, loginId, passwordHash],
   );
 }
 
 async function start() {
-  if (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD) {
-    throw new Error("Set ADMIN_EMAIL and ADMIN_PASSWORD before starting the API.");
+  if (!process.env.ADMIN_ID || !process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD) {
+    throw new Error("Set ADMIN_ID, ADMIN_EMAIL, and ADMIN_PASSWORD before starting the API.");
   }
   if (process.env.NODE_ENV === "production" && !cookieSecure) {
     console.warn("[api] COOKIE_SECURE=false; set COOKIE_SECURE=true when serving this API over HTTPS.");
   }
   await pool.query("SELECT 1");
+  await ensureAdminLoginSchema();
+  await ensureOwnerBusinessDocumentSchema();
   await pool.query("DELETE FROM auth_sessions WHERE expires_at <= UTC_TIMESTAMP()");
   await ensureAdmin();
   server.listen(port, "0.0.0.0", () => console.log(`[api] listening on 0.0.0.0:${port}`));

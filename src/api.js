@@ -1,4 +1,4 @@
-const apiBase = (import.meta.env.VITE_BEANMAP_API_URL || "/api").replace(/\/$/, "");
+export const apiBase = (import.meta.env.VITE_BEANMAP_API_URL || "/api").replace(/\/$/, "");
 
 export async function apiRequest(path, options = {}) {
   const headers = new Headers(options.headers || {});
