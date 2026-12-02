@@ -194,10 +194,41 @@
 .ops-shell-admin .ops-button-primary,
 .ops-shell-admin .ops-button-secondary { min-height: 44px; padding: 0 16px; font-size: 12px; }
 .ops-shell-admin .ops-toolbar { gap: 12px; margin-bottom: 18px; }
+.ops-shell-admin .ops-status-filter {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f1eee7;
+}
+.ops-shell-admin .ops-status-filter button {
+  min-height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  color: #594f45;
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+.ops-shell-admin .ops-status-filter button:hover { color: var(--espresso); background: #f8f6f2; }
+.ops-shell-admin .ops-status-filter button.active { color: var(--espresso); background: var(--paper); font-weight: 700; box-shadow: 0 1px 3px rgba(53,39,31,.1); }
+.ops-shell-admin .ops-status-filter button:focus-visible { outline: 3px solid #758766; outline-offset: 2px; z-index: 1; }
 .ops-shell-admin .ops-search { min-height: 46px; gap: 10px; padding: 0 13px; }
 .ops-shell-admin .ops-search input { height: 44px; font-size: 13px; }
 .ops-shell-admin .ops-search button { width: 32px; height: 32px; }
 .ops-shell-admin .ops-select select { min-height: 46px; max-width: 220px; padding-right: 34px; padding-left: 13px; font-size: 12px; }
+.ops-shell-admin .ops-status-filter { min-width: 0; min-height: 46px; flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 4px; border: 1px solid #ded8cf; border-radius: 9px; background: #f3f0e9; }
+.ops-shell-admin .ops-status-filter button { min-height: 36px; padding: 0 11px; border: 0; border-radius: 6px; color: #685e55; background: transparent; font: inherit; font-size: 11px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease; }
+.ops-shell-admin .ops-status-filter button:hover { color: var(--espresso); background: #eae6de; }
+.ops-shell-admin .ops-status-filter button.active { color: var(--espresso); background: var(--paper); box-shadow: 0 1px 3px rgba(51, 43, 35, .13); font-weight: 700; }
 .ops-shell-admin .ops-catalog-layout,
 .ops-shell-admin .ops-review-layout,
 .ops-shell-admin .ops-member-layout { min-height: 0; }
@@ -295,6 +326,7 @@
 }
 
 @media (max-width: 820px) {
+  .ops-shell-admin .ops-toolbar .ops-status-filter { flex: 0 1 auto; max-width: 100%; overflow-x: auto; }
   .ops-shell-admin .ops-rail { padding: 10px 14px 0; }
   .ops-shell-admin .ops-brand { width: 122px; margin: 0 4px 8px; }
   .ops-shell-admin .ops-nav { gap: 3px; }
@@ -320,6 +352,8 @@
   .ops-shell-admin .ops-page-title h1 { font-size: 24px; }
   .ops-shell-admin .ops-page-title p { font-size: 11px; }
   .ops-shell-admin .ops-select select { max-width: none; }
+  .ops-shell-admin .ops-status-filter { min-height: 40px; flex: 1; overflow-x: auto; }
+  .ops-shell-admin .ops-status-filter button { min-height: 32px; padding: 0 7px; font-size: 10px; }
   .ops-shell-admin .ops-table tbody tr { padding: 10px 14px; }
   .ops-shell-admin .ops-table td { grid-template-columns: 78px minmax(0, 1fr); gap: 12px; padding: 7px 0; font-size: 12px; }
   .ops-shell-admin .ops-table td::before { font-size: 10px; }

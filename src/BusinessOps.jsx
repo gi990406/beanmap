@@ -398,6 +398,10 @@ function Select({ label, value, onChange, options }) {
   return <label className="ops-select" htmlFor={id}><span className="ops-sr-only">{label}</span><select id={id} value={value} onChange={(event) => onChange(event.target.value)} aria-label={label}>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>;
 }
 
+function SegmentedFilter({ label, value, onChange, options }) {
+  return <div className="ops-status-filter" role="group" aria-label={label}>{options.map((option) => <button type="button" key={option.value} className={value === option.value ? "active" : ""} aria-pressed={value === option.value} onClick={() => onChange(option.value)}>{option.label}</button>)}</div>;
+}
+
 function CafeTable({ cafes, selectedId, onSelect }) {
   return <div className="ops-table-scroll"><table className="ops-table"><thead><tr><th>카페</th><th>카카오 장소</th><th>점주</th><th>원두</th><th>상태</th></tr></thead><tbody>{cafes.map((cafe) => <tr key={cafe.id} className={selectedId === cafe.id ? "selected" : ""}><td data-label="카페"><button className="ops-row-name" aria-pressed={selectedId === cafe.id} onClick={() => onSelect(cafe.id)}><strong>{cafe.name}</strong><small>{cafe.description ? "소개 작성됨" : "소개 미작성"}</small></button></td><td data-label="카카오 장소"><button className="ops-row-place" aria-pressed={selectedId === cafe.id} onClick={() => onSelect(cafe.id)}>{cafe.category || "카페"}<small>{cafe.address || "주소 미등록"}</small></button></td><td data-label="점주">{cafe.owner ? <><span>{cafe.owner.name}</span><small className="ops-table-sub">{statusLabel(cafe.membershipStatus)}</small></> : <span className="ops-muted">점주 미연결</span>}</td><td data-label="원두">{Number(cafe.beanCount || 0)}종</td><td data-label="상태"><Badge status={cafe.status} /></td></tr>)}</tbody></table></div>;
 }
@@ -494,7 +498,7 @@ function AdminCafePage({ onNavigate }) {
   const activeOwner = detail?.memberships?.some((member) => member.status === "active" && member.userStatus === "active");
   return <section className="ops-admin-cafes">
     <PageTitle title="카페와 원두" lead="카카오 장소와 점주가 작성한 정보를 검토하고 공개 상태를 관리해요." action={<button className="ops-button-secondary" onClick={() => onNavigate("claims")}>점주 요청 보기<Icon name="arrow" size={15} /></button>} />
-    <div className="ops-toolbar"><SearchBox value={search} onChange={setSearch} placeholder="카페 이름, 주소, 카카오 장소 ID 검색" label="카페 검색" /><Select label="공개 상태" value={status} onChange={setStatus} options={[{ value: "", label: "모든 상태" }, { value: "pending", label: "검토 대기" }, { value: "published", label: "공개" }, { value: "hidden", label: "비공개" }]} /><button className="ops-button-secondary" onClick={() => onNavigate("beans")}>원두 관리<Icon name="arrow" size={15} /></button></div>
+    <div className="ops-toolbar"><SearchBox value={search} onChange={setSearch} placeholder="카페 이름, 주소, 카카오 장소 ID 검색" label="카페 검색" /><SegmentedFilter label="카페 공개 상태" value={status} onChange={setStatus} options={[{ value: "", label: "전체" }, { value: "pending", label: "검토 대기" }, { value: "published", label: "공개" }, { value: "hidden", label: "비공개" }]} /><button className="ops-button-secondary" onClick={() => onNavigate("beans")}>원두 관리<Icon name="arrow" size={15} /></button></div>
     {notice && <div className="ops-notice" role="status">{notice}<button onClick={() => setNotice("")} aria-label="알림 닫기"><Icon name="close" size={15} /></button></div>}
     <ErrorLine error={error} onRetry={() => setRevision((value) => value + 1)} />
     <div className="ops-catalog-layout">
