@@ -194,33 +194,6 @@
 .ops-shell-admin .ops-button-primary,
 .ops-shell-admin .ops-button-secondary { min-height: 44px; padding: 0 16px; font-size: 12px; }
 .ops-shell-admin .ops-toolbar { gap: 12px; margin-bottom: 18px; }
-.ops-shell-admin .ops-status-filter {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: #f1eee7;
-}
-.ops-shell-admin .ops-status-filter button {
-  min-height: 38px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 7px;
-  color: #594f45;
-  background: transparent;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 140ms ease, color 140ms ease;
-}
-.ops-shell-admin .ops-status-filter button:hover { color: var(--espresso); background: #f8f6f2; }
-.ops-shell-admin .ops-status-filter button.active { color: var(--espresso); background: var(--paper); font-weight: 700; box-shadow: 0 1px 3px rgba(53,39,31,.1); }
-.ops-shell-admin .ops-status-filter button:focus-visible { outline: 3px solid #758766; outline-offset: 2px; z-index: 1; }
 .ops-shell-admin .ops-search { min-height: 46px; gap: 10px; padding: 0 13px; }
 .ops-shell-admin .ops-search input { height: 44px; font-size: 13px; }
 .ops-shell-admin .ops-search button { width: 32px; height: 32px; }
@@ -229,12 +202,13 @@
 .ops-shell-admin .ops-status-filter button { min-height: 36px; padding: 0 11px; border: 0; border-radius: 6px; color: #685e55; background: transparent; font: inherit; font-size: 11px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease; }
 .ops-shell-admin .ops-status-filter button:hover { color: var(--espresso); background: #eae6de; }
 .ops-shell-admin .ops-status-filter button.active { color: var(--espresso); background: var(--paper); box-shadow: 0 1px 3px rgba(51, 43, 35, .13); font-weight: 700; }
+.ops-shell-admin .ops-status-filter button:focus-visible { position: relative; outline: 3px solid #758766; outline-offset: 2px; }
 .ops-shell-admin .ops-catalog-layout,
 .ops-shell-admin .ops-review-layout,
 .ops-shell-admin .ops-member-layout { min-height: 0; }
-.ops-shell-admin .ops-catalog-layout { grid-template-columns: minmax(0, 1fr) 360px; border-radius: 14px; }
+.ops-shell-admin .ops-catalog-layout { grid-template-columns: minmax(0, 1fr) clamp(316px, 25vw, 360px); border-radius: 14px; }
 .ops-shell-admin .ops-review-layout,
-.ops-shell-admin .ops-member-layout { grid-template-columns: minmax(0, 1fr) 360px; }
+.ops-shell-admin .ops-member-layout { grid-template-columns: minmax(0, 1fr) clamp(316px, 25vw, 360px); }
 .ops-shell-admin .ops-panel-head { min-height: 52px; padding: 0 18px; }
 .ops-shell-admin .ops-panel-head strong { font-size: 14px; }
 .ops-shell-admin .ops-panel-head span { font-size: 11px; }
@@ -299,19 +273,23 @@
 .ops-auth-page-admin .ops-button-primary { min-height: 46px; font-size: 13px; }
 .ops-auth-page-admin .ops-back-link { font-size: 12px; }
 
-@media (min-width: 1321px) {
-  .ops-shell-admin { --ops-admin-panel-max-height: calc(100vh - 320px); }
+@media (min-width: 1240px) {
+  .ops-shell-admin { --ops-admin-panel-height: min(600px, max(380px, calc(100vh - 300px))); }
   .ops-shell-admin .ops-catalog-layout,
   .ops-shell-admin .ops-review-layout,
-  .ops-shell-admin .ops-member-layout { max-height: var(--ops-admin-panel-max-height); }
-  .ops-shell-admin .ops-table-scroll { max-height: calc(var(--ops-admin-panel-max-height) - 52px); overflow: auto; }
+  .ops-shell-admin .ops-member-layout { min-height: var(--ops-admin-panel-height); max-height: var(--ops-admin-panel-height); }
+  .ops-shell-admin .ops-list-panel { display: flex; min-height: 0; flex-direction: column; }
+  .ops-shell-admin .ops-list-panel > .ops-empty,
+  .ops-shell-admin .ops-list-panel > .ops-loading { flex: 1; }
+  .ops-shell-admin .ops-table-scroll { min-height: 0; flex: 1; max-height: calc(var(--ops-admin-panel-height) - 52px); overflow: auto; }
   .ops-shell-admin .ops-table thead th { position: sticky; z-index: 2; top: 0; }
   .ops-shell-admin .ops-detail-panel,
-  .ops-shell-admin .ops-review-detail { max-height: var(--ops-admin-panel-max-height); overflow: auto; }
-  .ops-shell-admin .ops-review-list { max-height: var(--ops-admin-panel-max-height); overflow: auto; }
+  .ops-shell-admin .ops-review-detail { display: flex; flex-direction: column; max-height: var(--ops-admin-panel-height); overflow: auto; }
+  .ops-shell-admin .ops-detail-panel > .ops-empty { flex: 1; }
+  .ops-shell-admin .ops-review-list { min-height: 0; max-height: var(--ops-admin-panel-height); overflow: auto; }
 }
 
-@media (max-width: 1320px) {
+@media (max-width: 1239px) {
   .ops-shell-admin .ops-content { padding: 32px; }
   .ops-shell-admin .ops-catalog-layout,
   .ops-shell-admin .ops-review-layout,
