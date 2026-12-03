@@ -595,7 +595,11 @@ async function publicBeanById(beanId) {
 }
 
 function loginRateLimit(req, email, failed = false) {
-  const key = `${req.socket.remoteAddress || "unknown"}:${email}`;
+  const forwardedAddress = process.env.TRUST_PROXY === "true"
+    ? String(req.headers["x-forwarded-for"] || "").split(",")[0].trim()
+    : "";
+  const address = forwardedAddress || req.socket.remoteAddress || "unknown";
+  const key = `${address}:${email}`;
   const now = Date.now();
   const current = loginAttempts.get(key) || { count: 0, resetAt: now + 15 * 60 * 1000 };
   if (current.resetAt < now) {

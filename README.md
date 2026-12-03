@@ -22,6 +22,66 @@
 
 고객 화면은 `http://localhost:5173`, 점주 페이지는 `http://localhost:5173/owner`, 관리자 페이지는 `http://localhost:5173/admin`에서 확인할 수 있습니다. API 상태는 `http://localhost:8787/api/health`에서 확인합니다. Kakao SDK 도메인과 API의 `WEB_ORIGIN`을 이 주소와 맞춰야 합니다. 관리자는 `.env`의 `ADMIN_ID`와 `ADMIN_PASSWORD`로 로그인하며, 이메일은 계정 연락처로 보관합니다. 처음 API가 시작될 때 `.env`의 `ADMIN_EMAIL`과 `ADMIN_PASSWORD`로 관리자 계정을 만듭니다. 계정이 이미 있으면 `ADMIN_ID`는 설정값으로 갱신하고 비밀번호는 덮어쓰지 않습니다. 기본 예시 아이디는 `admin`이며 실제 운영 전 `.env`에서 변경하세요.
 
+## 단일 서버 운영 배포
+
+운영 환경은 Ubuntu 서버 한 대에서 Docker Compose로 웹, API, MySQL, HTTPS 프록시를 함께 실행합니다. MySQL 데이터는 서버의 Docker 볼륨에 보관하고 외부 포트를 열지 않습니다. 공개되는 포트는 Caddy의 HTTP/HTTPS뿐입니다. 서버를 새로 준비한다면 Ubuntu LTS를 설치하고, Docker의 [Ubuntu Engine 설치 안내](https://docs.docker.com/engine/install/ubuntu/)에 따라 Docker Engine과 Compose 플러그인을 설치합니다.
+
+1. 도메인의 A 레코드를 서버 공인 IP로 지정합니다. AAAA 레코드는 서버에서 IPv6 연결을 실제로 제공할 때만 추가합니다. 클라우드 방화벽에는 SSH와 TCP 80·443을 허용하고, SSH는 가능한 한 관리자 IP로 제한합니다. UDP 443은 HTTP/3용 선택 항목입니다. 서버에 UFW를 쓴다면 Docker 포트 공개가 일반 UFW 규칙을 우회할 수 있으므로 [Docker 방화벽 안내](https://docs.docker.com/engine/install/ubuntu/#firewall-limitations)도 확인합니다.
+2. 저장소를 서버에 가져온 다음 운영 환경 파일을 만들고 권한을 제한합니다. 저장소 URL은 해당 Git 원격 주소로 바꿉니다.
+
+   ```sh
+   git clone <저장소-URL> beanmap
+   cd beanmap
+   ```
+
+   ```sh
+   cp .env.production.example .env.production
+   chmod 600 .env.production
+   openssl rand -base64 32
+   nano .env.production
+   ```
+
+   `.env.production`에서 도메인, Kakao JavaScript 키, DB 사용자·비밀번호, 관리자 아이디·이메일·비밀번호를 실제 값으로 바꿉니다. `openssl rand -base64 32`를 비밀번호마다 새로 실행해 DB 사용자와 root 암호를 다르게 설정하고, 관리자 비밀번호도 고유하고 충분히 길게 설정합니다. 관리자 계정이 최초로 만들어질 때 이 비밀번호를 사용하며, 이후 재시작으로 기존 계정 비밀번호를 바꾸지는 않습니다. Kakao Developers에서 JavaScript 키의 허용 도메인을 운영 도메인으로 제한합니다.
+3. 설정을 확인한 뒤 전체 서비스를 빌드하고 시작합니다.
+
+   ```sh
+   docker compose --env-file .env.production -f docker-compose.prod.yml config --quiet
+   docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+   docker compose --env-file .env.production -f docker-compose.prod.yml ps
+   ```
+
+   Caddy는 도메인 DNS와 외부 TCP 80·443이 준비되면 인증서를 발급하고 갱신합니다. [Caddy 자동 HTTPS 안내](https://caddyserver.com/docs/automatic-https)를 참고하세요. 웹과 API는 같은 도메인으로 제공되며 고객 화면, `/owner`, `/admin`, `/api/health` 경로를 사용합니다. API와 MySQL의 호스트 포트는 공개하지 않습니다.
+4. 배포 후 `https://운영도메인/api/health`에 접속해 `{"status":"ok"}`를 확인합니다. 문제가 있으면 `docker compose --env-file .env.production -f docker-compose.prod.yml logs --tail=200 api caddy web db`로 로그를 확인합니다.
+
+### 운영 업데이트와 DB 백업
+
+새 코드를 서버에 반영한 후 다음 명령으로 이미지를 다시 빌드하고 컨테이너를 교체합니다. 명명된 MySQL 볼륨은 유지됩니다.
+
+```sh
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+```
+
+DB 백업을 만들고 복원할 스크립트는 `scripts/`에 있습니다. 백업에는 회원 정보와 점주가 제출한 문서가 포함될 수 있습니다. 기본 `backups/` 폴더에는 14일분을 보관하며, 폴더 권한은 소유자만 접근하도록 설정됩니다. 서버 장애에 대비해 생성된 파일을 접근이 제한된 암호화 저장소에도 복사하세요.
+
+DB 관리는 서버에서 아래 명령으로 접속합니다. MySQL은 서버 외부에서 직접 접속할 수 없습니다.
+
+```sh
+docker compose --env-file .env.production -f docker-compose.prod.yml exec db sh -c 'exec mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE"'
+```
+
+```sh
+./scripts/backup-db.sh
+./scripts/restore-db.sh backups/beanmap-YYYYMMDDTHHMMSSZ.sql.gz
+```
+
+복원 스크립트는 기존 DB 테이블을 백업 내용으로 바꾸기 전에 `RESTORE` 입력을 요구합니다. 자동 백업은 root cron에 등록할 수 있습니다. 예를 들어 저장소가 `/opt/beanmap`에 있을 때 매일 오전 3시에 실행하려면 `sudo crontab -e`에 아래 줄을 추가합니다.
+
+```cron
+0 3 * * * cd /opt/beanmap && ./scripts/backup-db.sh >> /var/log/beanmap-backup.log 2>&1
+```
+
+MySQL 초기 스키마는 새 데이터 볼륨을 처음 만들 때 한 번 적용됩니다. 기존 DB를 가져오는 경우에는 데이터 백업을 먼저 만든 뒤 필요한 [마이그레이션 SQL](server/migrations/20261202-cafe-profile-changes.sql)을 적용하세요. 컨테이너를 제거할 때 `docker compose down -v`를 실행하면 DB와 Caddy 인증서 볼륨도 삭제되므로 운영 데이터가 있는 서버에서는 사용하지 마세요.
+
 ### 역할과 데이터
 
 - **고객**은 장소 검색 결과를 보고, BEANMAP에 등록된 카페 소개·영업 정보·원두 연결과 손님의 최근 혼잡도 제보를 함께 확인합니다. 혼잡도는 Kakao 장소 ID로 연결되어 점주가 BEANMAP에 등록하지 않은 카페도 제보와 위치 기반 추정을 받을 수 있습니다.
