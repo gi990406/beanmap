@@ -10,6 +10,7 @@ const cookieName = "beanmap_session";
 const sessionLifetimeSeconds = 60 * 60 * 24 * 14;
 const ownerDocumentMaxBytes = 5 * 1024 * 1024;
 const ownerDocumentMimeTypes = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
+const cafeMenuPhotoMimeTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
 const crowdReportRadiusMeters = 100;
 const crowdLocationAccuracyMeters = 50;
 const allowedOrigins = new Set((process.env.WEB_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173")
@@ -244,6 +245,27 @@ function ownerBusinessDocumentInput(value) {
   return { fileName, mimeType, content };
 }
 
+function cafeMenuPhotoInput(value) {
+  if (value === null || value === undefined) return null;
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, "메뉴 사진을 확인해 주세요.");
+  const mimeType = String(value.mimeType || "").trim().toLocaleLowerCase("en-US");
+  if (!cafeMenuPhotoMimeTypes.has(mimeType)) throw new HttpError(400, "메뉴 사진은 JPG, PNG 또는 WebP로 첨부해 주세요.");
+  const dataUrl = String(value.dataUrl || "");
+  const match = /^data:([^;,]+);base64,((?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?)$/.exec(dataUrl);
+  if (!match || match[1] !== mimeType) throw new HttpError(400, "메뉴 사진을 읽지 못했어요. 다시 첨부해 주세요.");
+  const content = Buffer.from(match[2], "base64");
+  if (!content.length || content.length > ownerDocumentMaxBytes || Number(value.size) !== content.length) {
+    throw new HttpError(400, "메뉴 사진은 5MB 이하로 첨부해 주세요.");
+  }
+  const validSignature = mimeType === "image/jpeg"
+    ? content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff
+    : mimeType === "image/png"
+      ? content.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+      : content.length >= 12 && content.toString("ascii", 0, 4) === "RIFF" && content.toString("ascii", 8, 12) === "WEBP";
+  if (!validSignature) throw new HttpError(400, "사진 파일 형식을 확인해 주세요.");
+  return { mimeType, content };
+}
+
 function requiredText(value, label, maxLength = 180) {
   const text = String(value ?? "").trim();
   if (!text || text.length > maxLength) throw new HttpError(400, `${label}을(를) 확인해 주세요.`);
@@ -283,6 +305,34 @@ function mapCafe(row, extra = {}) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...extra,
+  };
+}
+
+function mapCafeMenu(row) {
+  return {
+    id: String(row.id),
+    cafeId: String(row.cafe_id),
+    name: row.name,
+    category: row.category || "",
+    description: row.description || "",
+    price: row.price_krw === null || row.price_krw === undefined ? null : Number(row.price_krw),
+    hasPhoto: Boolean(row.image_mime_type),
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function cafeMenuInput(body) {
+  const rawPrice = body.price === undefined || body.price === "" || body.price === null ? null : Number(body.price);
+  if (rawPrice !== null && (!Number.isInteger(rawPrice) || rawPrice < 0 || rawPrice > 100000000)) {
+    throw new HttpError(400, "메뉴 가격을 확인해 주세요.");
+  }
+  return {
+    name: requiredText(body.name, "메뉴 이름", 120),
+    category: optionalText(body.category, "메뉴 분류", 40),
+    description: optionalText(body.description, "메뉴 설명", 1000),
+    price: rawPrice,
   };
 }
 
@@ -473,6 +523,23 @@ async function cafeBeans(cafeIds, { publicOnly = false, ownerUserId = null, incl
   return result;
 }
 
+async function cafeMenus(cafeIds, { publicOnly = false, includeInactive = false } = {}) {
+  const result = new Map(cafeIds.map((id) => [String(id), []]));
+  if (!cafeIds.length) return result;
+  const placeholders = cafeIds.map(() => "?").join(",");
+  const cafeJoin = publicOnly ? "JOIN cafes c ON c.id = cm.cafe_id" : "";
+  const visibility = publicOnly ? "AND cm.status = 'published' AND c.status = 'published'" : includeInactive ? "" : "AND cm.status <> 'inactive'";
+  const [rows] = await pool.execute(
+    `SELECT cm.* FROM cafe_menus cm ${cafeJoin}
+     WHERE cm.cafe_id IN (${placeholders}) ${visibility}
+     ORDER BY CASE cm.status WHEN 'published' THEN 0 WHEN 'hidden' THEN 1 ELSE 2 END,
+       cm.category, cm.sort_order, cm.name`,
+    cafeIds,
+  );
+  for (const row of rows) result.get(String(row.cafe_id))?.push(mapCafeMenu(row));
+  return result;
+}
+
 async function publicCafeRows(placeIds) {
   if (!placeIds.length) return [];
   const placeholders = placeIds.map(() => "?").join(",");
@@ -484,7 +551,11 @@ async function publicCafeRows(placeIds) {
     placeIds,
   );
   const beans = await cafeBeans(rows.map((row) => row.id), { publicOnly: true });
-  return rows.map((row) => mapCafe(row, { beans: beans.get(String(row.id)) || [] }));
+  const menus = await cafeMenus(rows.map((row) => row.id), { publicOnly: true });
+  return rows.map((row) => mapCafe(row, {
+    beans: beans.get(String(row.id)) || [],
+    menus: menus.get(String(row.id)) || [],
+  }));
 }
 
 async function crowdSummaries(placeIds) {
@@ -571,7 +642,11 @@ async function publicCafeById(cafeId) {
   );
   if (!rows[0]) throw new HttpError(404, "공개된 카페 정보를 찾지 못했어요.");
   const beans = await cafeBeans([rows[0].id], { publicOnly: true });
-  return mapCafe(rows[0], { beans: beans.get(String(rows[0].id)) || [] });
+  const menus = await cafeMenus([rows[0].id], { publicOnly: true });
+  return mapCafe(rows[0], {
+    beans: beans.get(String(rows[0].id)) || [],
+    menus: menus.get(String(rows[0].id)) || [],
+  });
 }
 
 async function publicBeanById(beanId) {
@@ -591,7 +666,11 @@ async function publicBeanById(beanId) {
      WHERE cb.bean_id = ? AND c.status = 'published' ORDER BY c.place_name`,
     [beanId],
   );
-  return { ...mapBean(rows[0]), cafes: cafes.map((cafe) => mapCafe(cafe)) };
+  const menus = await cafeMenus(cafes.map((cafe) => cafe.id), { publicOnly: true });
+  return {
+    ...mapBean(rows[0]),
+    cafes: cafes.map((cafe) => mapCafe(cafe, { menus: menus.get(String(cafe.id)) || [] })),
+  };
 }
 
 function loginRateLimit(req, email, failed = false) {
@@ -650,11 +729,13 @@ async function ownerCafeDetails(cafeId, userId) {
     [cafeId],
   );
   const beans = await cafeBeans([cafeId], { ownerUserId: userId });
+  const menus = await cafeMenus([cafeId]);
   return mapCafe(rows[0], {
     membershipStatus: access.membership_status,
     membershipRole: access.membership_role,
     pendingProfileChange: mapCafeProfileChange(profileChanges[0]),
     beans: beans.get(String(cafeId)) || [],
+    menus: menus.get(String(cafeId)) || [],
   });
 }
 
@@ -837,7 +918,11 @@ async function handleApi(req, res) {
       values,
     );
     const beans = await cafeBeans(rows.map((row) => row.id), { publicOnly: true });
-    return json(res, 200, { cafes: rows.map((row) => mapCafe(row, { beans: beans.get(String(row.id)) || [] })) });
+    const menus = await cafeMenus(rows.map((row) => row.id), { publicOnly: true });
+    return json(res, 200, { cafes: rows.map((row) => mapCafe(row, {
+      beans: beans.get(String(row.id)) || [],
+      menus: menus.get(String(row.id)) || [],
+    })) });
   }
 
   const publicCafeMatch = path.match(/^\/api\/cafes\/(\d+)$/);
@@ -866,9 +951,13 @@ async function handleApi(req, res) {
          WHERE cb.bean_id = ? AND c.status = 'published' ORDER BY c.place_name`,
         [bean.id],
       );
-      return { ...mapBean(bean), cafes: cafes.map((cafe) => mapCafe(cafe)) };
+      return { bean: mapBean(bean), cafes };
     }));
-    return json(res, 200, { beans: output });
+    const menus = await cafeMenus([...new Set(output.flatMap((item) => item.cafes.map((cafe) => cafe.id)))], { publicOnly: true });
+    return json(res, 200, { beans: output.map(({ bean, cafes: relatedCafes }) => ({
+      ...bean,
+      cafes: relatedCafes.map((cafe) => mapCafe(cafe, { menus: menus.get(String(cafe.id)) || [] })),
+    })) });
   }
 
   const publicBeanMatch = path.match(/^\/api\/beans\/(\d+)$/);
@@ -877,6 +966,39 @@ async function handleApi(req, res) {
   }
 
   const user = await sessionUser(req);
+
+  const cafeMenuImageMatch = path.match(/^\/api\/menu-images\/(\d+)$/);
+  if (cafeMenuImageMatch && req.method === "GET") {
+    const menuId = positiveId(cafeMenuImageMatch[1], "메뉴");
+    const [rows] = await pool.execute(
+      `SELECT cm.cafe_id, cm.image_mime_type, cm.image_content, cm.status, c.status AS cafe_status,
+       EXISTS (SELECT 1 FROM cafe_memberships active_membership JOIN users active_owner
+         ON active_owner.id = active_membership.user_id AND active_owner.status = 'active'
+         WHERE active_membership.cafe_id = c.id AND active_membership.status = 'active') AS has_active_owner
+       FROM cafe_menus cm JOIN cafes c ON c.id = cm.cafe_id WHERE cm.id = ? LIMIT 1`,
+      [menuId],
+    );
+    const menu = rows[0];
+    if (!menu?.image_content) throw new HttpError(404, "메뉴 사진을 찾지 못했어요.");
+    const isPublic = menu.status === "published" && menu.cafe_status === "published" && Boolean(menu.has_active_owner);
+    if (!isPublic) {
+      if (user?.role === "admin") {
+        requireRole(user, "admin");
+      } else if (user?.role === "owner") {
+        await requireOwnerMembership(user.id, Number(menu.cafe_id));
+      } else {
+        throw new HttpError(404, "메뉴 사진을 찾지 못했어요.");
+      }
+    }
+    res.writeHead(200, {
+      "Content-Type": menu.image_mime_type,
+      "Content-Length": menu.image_content.length,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+    });
+    return res.end(menu.image_content);
+  }
 
   if (path === "/api/crowd/reports" && req.method === "POST") {
     requireRole(user, "customer");
@@ -955,12 +1077,15 @@ async function handleApi(req, res) {
     );
     const profileChangesByCafe = new Map(profileChanges.map((change) => [String(change.cafe_id), mapCafeProfileChange(change)]));
     const beans = await cafeBeans(rows.map((row) => row.id), { ownerUserId: user.id });
+    const activeCafeIds = rows.filter((row) => row.membership_status === "active").map((row) => row.id);
+    const menus = await cafeMenus(activeCafeIds);
     return json(res, 200, { cafes: rows.map((row) => mapCafe(row, {
       membershipStatus: row.membership_status,
       membershipRole: row.membership_role,
       reviewNote: row.review_note,
       pendingProfileChange: profileChangesByCafe.get(String(row.id)) || null,
       beans: row.membership_status === "active" ? beans.get(String(row.id)) || [] : [],
+      menus: row.membership_status === "active" ? menus.get(String(row.id)) || [] : [],
     })) });
   }
 
@@ -1060,6 +1185,58 @@ async function handleApi(req, res) {
       connection.release();
     }
     return json(res, 200, { cafe: await ownerCafeDetails(cafeId, user.id) });
+  }
+
+  const ownerCafeMenusMatch = path.match(/^\/api\/owner\/cafes\/(\d+)\/menus$/);
+  if (ownerCafeMenusMatch && req.method === "POST") {
+    requireRole(user, "owner");
+    const cafeId = positiveId(ownerCafeMenusMatch[1], "카페");
+    await requireOwnerMembership(user.id, cafeId);
+    const body = await requestBody(req, 8 * 1024 * 1024);
+    const menu = cafeMenuInput(body);
+    const photo = cafeMenuPhotoInput(body.photo);
+    const [created] = await pool.execute(
+      `INSERT INTO cafe_menus
+       (cafe_id, name, category, description, price_krw, image_mime_type, image_content, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'published')`,
+      [cafeId, menu.name, menu.category, menu.description, menu.price, photo?.mimeType || null, photo?.content || null],
+    );
+    const [rows] = await pool.execute("SELECT * FROM cafe_menus WHERE id = ?", [created.insertId]);
+    return json(res, 201, { menu: mapCafeMenu(rows[0]) });
+  }
+
+  const ownerCafeMenuMatch = path.match(/^\/api\/owner\/cafes\/(\d+)\/menus\/(\d+)$/);
+  if (ownerCafeMenuMatch && ["PATCH", "DELETE"].includes(req.method)) {
+    requireRole(user, "owner");
+    const cafeId = positiveId(ownerCafeMenuMatch[1], "카페");
+    const menuId = positiveId(ownerCafeMenuMatch[2], "메뉴");
+    await requireOwnerMembership(user.id, cafeId);
+    const [currentRows] = await pool.execute(
+      "SELECT * FROM cafe_menus WHERE id = ? AND cafe_id = ? AND status <> 'inactive' LIMIT 1",
+      [menuId, cafeId],
+    );
+    const current = currentRows[0];
+    if (!current) throw new HttpError(404, "수정할 메뉴를 찾지 못했어요.");
+
+    if (req.method === "DELETE") {
+      await pool.execute("UPDATE cafe_menus SET status = 'inactive' WHERE id = ? AND cafe_id = ?", [menuId, cafeId]);
+      return json(res, 200, { deleted: true });
+    }
+
+    const body = await requestBody(req, 8 * 1024 * 1024);
+    const menu = cafeMenuInput(body);
+    if (body.removePhoto !== undefined && typeof body.removePhoto !== "boolean") throw new HttpError(400, "사진 삭제 설정을 확인해 주세요.");
+    const photo = Object.hasOwn(body, "photo") ? cafeMenuPhotoInput(body.photo) : null;
+    if (photo && body.removePhoto) throw new HttpError(400, "새 사진을 첨부하거나 기존 사진을 삭제해 주세요.");
+    const imageMimeType = photo ? photo.mimeType : body.removePhoto ? null : current.image_mime_type;
+    const imageContent = photo ? photo.content : body.removePhoto ? null : current.image_content;
+    await pool.execute(
+      `UPDATE cafe_menus SET name = ?, category = ?, description = ?, price_krw = ?,
+       image_mime_type = ?, image_content = ?, status = 'published' WHERE id = ? AND cafe_id = ?`,
+      [menu.name, menu.category, menu.description, menu.price, imageMimeType, imageContent, menuId, cafeId],
+    );
+    const [rows] = await pool.execute("SELECT * FROM cafe_menus WHERE id = ?", [menuId]);
+    return json(res, 200, { menu: mapCafeMenu(rows[0]) });
   }
 
   const ownerCafeBeansMatch = path.match(/^\/api\/owner\/cafes\/(\d+)\/beans$/);
@@ -1336,6 +1513,7 @@ async function handleApi(req, res) {
     const [rows] = await pool.execute("SELECT * FROM cafes WHERE id = ? LIMIT 1", [cafeId]);
     if (!rows[0]) throw new HttpError(404, "카페 정보를 찾지 못했어요.");
     const beans = await cafeBeans([cafeId], { includeInactive: true });
+    const menus = await cafeMenus([cafeId]);
     const [memberships] = await pool.execute(
       `SELECT cm.id, cm.role, cm.status, cm.review_note, u.id AS user_id, u.display_name, u.email,
        u.status AS user_status
@@ -1348,12 +1526,27 @@ async function handleApi(req, res) {
     );
     return json(res, 200, { cafe: mapCafe(rows[0], {
       beans: beans.get(String(cafeId)) || [],
+      menus: menus.get(String(cafeId)) || [],
       pendingProfileChange: mapCafeProfileChange(profileChanges[0]),
       memberships: memberships.map((item) => ({
         id: String(item.id), userId: String(item.user_id), role: item.role, status: item.status,
         reviewNote: item.review_note, name: item.display_name, email: item.email, userStatus: item.user_status,
       })),
     }) });
+  }
+
+  const adminCafeMenuMatch = path.match(/^\/api\/admin\/cafes\/(\d+)\/menus\/(\d+)$/);
+  if (adminCafeMenuMatch && req.method === "PATCH") {
+    requireRole(user, "admin");
+    const cafeId = positiveId(adminCafeMenuMatch[1], "카페");
+    const menuId = positiveId(adminCafeMenuMatch[2], "메뉴");
+    const body = await requestBody(req);
+    if (!["published", "hidden"].includes(body.status)) throw new HttpError(400, "메뉴 공개 상태를 확인해 주세요.");
+    const [currentRows] = await pool.execute("SELECT id FROM cafe_menus WHERE id = ? AND cafe_id = ? LIMIT 1", [menuId, cafeId]);
+    if (!currentRows.length) throw new HttpError(404, "메뉴를 찾지 못했어요.");
+    await pool.execute("UPDATE cafe_menus SET status = ? WHERE id = ? AND cafe_id = ?", [body.status, menuId, cafeId]);
+    const [rows] = await pool.execute("SELECT * FROM cafe_menus WHERE id = ?", [menuId]);
+    return json(res, 200, { menu: mapCafeMenu(rows[0]) });
   }
 
   const adminCafeProfileMatch = path.match(/^\/api\/admin\/cafes\/(\d+)\/profile-change$/);
@@ -1625,6 +1818,26 @@ async function ensureCrowdReportSchema() {
   await ensureCafeCrowdSettingsSchema();
 }
 
+async function ensureCafeMenusSchema() {
+  await pool.query(`CREATE TABLE IF NOT EXISTS cafe_menus (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    cafe_id BIGINT UNSIGNED NOT NULL,
+    name VARCHAR(120) NOT NULL,
+    category VARCHAR(40) NOT NULL DEFAULT '',
+    description TEXT NOT NULL,
+    price_krw INT UNSIGNED NULL,
+    image_mime_type VARCHAR(100) NULL,
+    image_content MEDIUMBLOB NULL,
+    status ENUM('published', 'hidden', 'inactive') NOT NULL DEFAULT 'published',
+    sort_order SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY cafe_menus_public_order (cafe_id, status, sort_order, name),
+    CONSTRAINT cafe_menus_cafe_fk FOREIGN KEY (cafe_id) REFERENCES cafes (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
+}
+
 async function ensureAdmin() {
   const loginId = normalizeAdminId(process.env.ADMIN_ID);
   const email = normalizeEmail(process.env.ADMIN_EMAIL);
@@ -1657,6 +1870,7 @@ async function start() {
   await ensureAdminLoginSchema();
   await ensureOwnerBusinessDocumentSchema();
   await ensureCrowdReportSchema();
+  await ensureCafeMenusSchema();
   await pool.query("DELETE FROM crowd_reports WHERE created_at < UTC_TIMESTAMP() - INTERVAL 90 DAY");
   await pool.query("DELETE FROM auth_sessions WHERE expires_at <= UTC_TIMESTAMP()");
   await ensureAdmin();

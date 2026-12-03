@@ -15,6 +15,7 @@ const adminNav = [
 
 const ownerNav = [
   { id: "cafes", label: "카페 정보", icon: "store" },
+  { id: "menu", label: "메뉴 관리", icon: "coffee" },
   { id: "beans", label: "원두 관리", icon: "bean" },
 ];
 
@@ -152,7 +153,7 @@ export default function BusinessOps() {
 
   const currentNav = ownerNav.find((item) => item.id === page) || ownerNav[0];
   return <OpsShell role="owner" user={user} nav={ownerNav} page={page} title={currentNav.label} onNavigate={navigate} onLogout={logout}>
-    {page === "beans" ? <OwnerBeanPage /> : <OwnerCafePage onNavigate={navigate} />}
+    {page === "menu" ? <OwnerMenuPage onNavigate={navigate} /> : page === "beans" ? <OwnerBeanPage /> : <OwnerCafePage onNavigate={navigate} />}
   </OpsShell>;
 }
 
@@ -379,7 +380,7 @@ function OpsShell({ role, user, nav, page, title, onNavigate, onLogout, children
       <a className="ops-brand" href="/"><img src="/beanmap-logo.svg" alt="BEANMAP" /></a>
       <p className="ops-rail-label">{role === "admin" ? "관리자" : "점주 전용"}</p>
       <nav className="ops-nav" aria-label="운영 메뉴">{nav.map((item) => <button type="button" key={item.id} onClick={() => onNavigate(item.id)} className={page === item.id ? "active" : ""} aria-current={page === item.id ? "page" : undefined}><Icon name={item.icon} /><span>{item.label}</span></button>)}</nav>
-      {role === "owner" && <div className="ops-owner-context"><Icon name="pin" size={16} /><span>내 카페 정보와<br />원두를 관리해요</span></div>}
+      {role === "owner" && <div className="ops-owner-context"><Icon name="pin" size={16} /><span>내 카페 정보와<br />메뉴·원두를 관리해요</span></div>}
       <a className="ops-customer-link" href="/">고객 화면 보기<Icon name="arrow" size={15} /></a>
     </aside>
     <main className="ops-workspace">
@@ -420,6 +421,7 @@ function AdminCafePage({ onNavigate }) {
   const [profileReviewBusy, setProfileReviewBusy] = useState(false);
   const [cafeStatusBusy, setCafeStatusBusy] = useState(false);
   const [linkBusyId, setLinkBusyId] = useState("");
+  const [menuBusyId, setMenuBusyId] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -495,6 +497,18 @@ function AdminCafePage({ onNavigate }) {
     finally { setLinkBusyId(""); }
   }
 
+  async function setMenuStatus(menu, nextStatus) {
+    if (!detail || menuBusyId) return;
+    setMenuBusyId(menu.id);
+    setError("");
+    try {
+      await apiRequest(`/admin/cafes/${detail.id}/menus/${menu.id}`, { method: "PATCH", body: { status: nextStatus } });
+      setNotice(nextStatus === "published" ? `${menu.name} 메뉴를 고객 화면에 공개했어요.` : `${menu.name} 메뉴를 숨겼어요.`);
+      setRevision((value) => value + 1);
+    } catch (requestError) { setError(requestError.message); }
+    finally { setMenuBusyId(""); }
+  }
+
   const activeOwner = detail?.memberships?.some((member) => member.status === "active" && member.userStatus === "active");
   return <section className="ops-admin-cafes">
     <PageTitle title="카페와 원두" lead="카카오 장소와 점주가 작성한 정보를 검토하고 공개 상태를 관리해요." action={<button className="ops-button-secondary" onClick={() => onNavigate("claims")}>점주 요청 보기<Icon name="arrow" size={15} /></button>} />
@@ -515,6 +529,12 @@ function AdminCafePage({ onNavigate }) {
             <dl><div><dt>카페 소개</dt><dd>{detail.pendingProfileChange.description || "미등록"}</dd></div><div><dt>영업 시간</dt><dd>{toHoursText(detail.pendingProfileChange.openingHours) || "미등록"}</dd></div><div><dt>태그</dt><dd>{detail.pendingProfileChange.tags?.length ? detail.pendingProfileChange.tags.join(" · ") : "미등록"}</dd></div></dl>
             <div className="ops-action-row"><button className="ops-button-secondary" disabled={profileReviewBusy} onClick={() => reviewProfileChange("reject")}>{profileReviewBusy ? "처리 중…" : "반려"}</button><button className="ops-button-primary" disabled={profileReviewBusy} onClick={() => reviewProfileChange("approve")}>{profileReviewBusy ? "처리 중…" : "변경 승인"}</button></div>
           </div>}
+          <div className="ops-detail-section"><div className="ops-section-heading"><h3>카페 메뉴</h3><span>{detail.menus?.filter((menu) => menu.status === "published").length || 0}개 공개</span></div>
+            {detail.menus?.length ? <ul className="ops-admin-menu-list">{detail.menus.map((menu) => <li key={menu.id}>
+              <div className="ops-admin-menu-info">{menu.hasPhoto ? <img src={`${apiBase}/menu-images/${menu.id}`} alt="" /> : <span className="ops-admin-menu-placeholder"><Icon name="coffee" size={18} /></span>}<span><strong>{menu.name}</strong><small>{[menu.category, menu.price === null ? "가격 미등록" : formatKrw(menu.price)].filter(Boolean).join(" · ")}</small>{menu.description && <p>{menu.description}</p>}</span></div>
+              <div className="ops-link-review"><Badge status={menu.status} /><button className="ops-button-secondary" disabled={Boolean(menuBusyId)} onClick={() => setMenuStatus(menu, menu.status === "published" ? "hidden" : "published")}>{menuBusyId === menu.id ? "처리 중…" : menu.status === "published" ? "숨기기" : "공개"}</button></div>
+            </li>)}</ul> : <p className="ops-muted-line">점주가 메뉴를 등록하면 이곳에서 확인할 수 있어요.</p>}
+          </div>
           <div className="ops-detail-section"><div className="ops-section-heading"><h3>연결 원두</h3><button onClick={() => onNavigate("beans")}>전체 원두<Icon name="arrow" size={14} /></button></div>
             {detail.beans?.length ? <ul className="ops-linked-list">{detail.beans.map((bean) => <li key={bean.id}><span><strong>{bean.name}</strong><small>{bean.roaster || "로스터리 미등록"} · 원두 {statusLabel(bean.status)}</small></span><div className="ops-link-review"><Badge status={bean.linkStatus} /><button className="ops-button-secondary" disabled={Boolean(linkBusyId)} onClick={() => setBeanLink(bean, bean.linkStatus === "active" ? "DELETE" : "PUT")}>{linkBusyId === bean.id ? "처리 중…" : bean.linkStatus === "active" ? "연결 해제" : "연결 승인"}</button></div></li>)}</ul> : <p className="ops-muted-line">연결된 원두가 없어요.</p>}
           </div>
@@ -847,6 +867,85 @@ function OwnerCafePage({ onNavigate }) {
   </section>;
 }
 
+function OwnerMenuPage({ onNavigate }) {
+  const [cafes, setCafes] = useState([]);
+  const [selectedCafeId, setSelectedCafeId] = useState("");
+  const [selectedMenuId, setSelectedMenuId] = useState("");
+  const [isNew, setIsNew] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const managedCafes = cafes.filter((cafe) => cafe.membershipStatus === "active");
+  const selectedCafe = managedCafes.find((cafe) => cafe.id === selectedCafeId) || null;
+  const menus = selectedCafe?.menus || [];
+  const selectedMenu = menus.find((menu) => menu.id === selectedMenuId) || null;
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError("");
+    apiRequest("/owner/cafes").then(({ cafes: rows }) => {
+      if (cancelled) return;
+      const cafeRows = rows || [];
+      const activeRows = cafeRows.filter((cafe) => cafe.membershipStatus === "active");
+      setCafes(cafeRows);
+      setSelectedCafeId((current) => activeRows.some((cafe) => cafe.id === current) ? current : activeRows[0]?.id || "");
+      const allMenus = activeRows.flatMap((cafe) => cafe.menus || []);
+      setSelectedMenuId((current) => allMenus.some((menu) => menu.id === current) ? current : allMenus[0]?.id || "");
+      setIsNew(false);
+    }).catch((requestError) => { if (!cancelled) setError(requestError.message); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [revision]);
+
+  function selectCafe(cafeId) {
+    setSelectedCafeId(cafeId);
+    const nextCafe = managedCafes.find((cafe) => cafe.id === cafeId);
+    setSelectedMenuId(nextCafe?.menus?.[0]?.id || "");
+    setIsNew(false);
+  }
+
+  async function saveMenu(form) {
+    if (!selectedCafe) throw new Error("먼저 메뉴를 등록할 카페를 선택해 주세요.");
+    if (isNew) {
+      const { menu } = await apiRequest(`/owner/cafes/${selectedCafe.id}/menus`, { method: "POST", body: form });
+      setSelectedMenuId(menu.id);
+      setIsNew(false);
+    } else if (selectedMenu) {
+      await apiRequest(`/owner/cafes/${selectedCafe.id}/menus/${selectedMenu.id}`, { method: "PATCH", body: form });
+    }
+    setRevision((value) => value + 1);
+  }
+
+  async function deleteMenu() {
+    if (!selectedCafe || !selectedMenu) return;
+    await apiRequest(`/owner/cafes/${selectedCafe.id}/menus/${selectedMenu.id}`, { method: "DELETE" });
+    setSelectedMenuId("");
+    setIsNew(false);
+    setRevision((value) => value + 1);
+  }
+
+  function startNewMenu() {
+    setSelectedMenuId("");
+    setIsNew(true);
+  }
+
+  return <section className="ops-owner-menus">
+    <PageTitle title="메뉴 관리" lead="메뉴를 저장하면 공개돼요. 카페가 아직 공개되지 않았다면 카페 공개 후 고객에게 보여요." action={<div className="ops-toolbar-inline">{managedCafes.length > 0 && <Select label="메뉴를 관리할 카페" value={selectedCafeId} onChange={selectCafe} options={managedCafes.map((cafe) => ({ value: cafe.id, label: cafe.name }))} />}<button className="ops-button-primary" onClick={startNewMenu} disabled={!selectedCafe}><Icon name="plus" size={16} />메뉴 추가</button></div>} />
+    <ErrorLine error={error} onRetry={() => setRevision((value) => value + 1)} />
+    {loading ? <LoadingLine label="카페 메뉴를 불러오고 있어요…" /> : managedCafes.length ? <div className="ops-member-layout ops-menu-layout">
+      <section className="ops-list-panel"><div className="ops-panel-head"><strong>{selectedCafe?.name || "메뉴 목록"}</strong><span>{menus.length}개</span></div>
+        {menus.length ? <div className="ops-table-scroll"><table className="ops-table"><thead><tr><th>메뉴</th><th>가격</th><th>공개 상태</th></tr></thead><tbody>{menus.map((menu) => <tr key={menu.id} className={!isNew && selectedMenuId === menu.id ? "selected" : ""}>
+          <td data-label="메뉴"><button className="ops-row-name" aria-pressed={!isNew && selectedMenuId === menu.id} onClick={() => { setIsNew(false); setSelectedMenuId(menu.id); }}><strong>{menu.name}</strong><small>{menu.category || "분류 미등록"}</small></button></td>
+          <td data-label="가격">{menu.price === null ? "가격 미등록" : formatKrw(menu.price)}</td>
+          <td data-label="공개 상태"><Badge status={menu.status} /></td>
+        </tr>)}</tbody></table></div> : <Empty title="등록한 메뉴가 없어요" body="메뉴 이름과 설명을 입력해 보세요. 공개 카페는 저장 후 고객에게 바로 보여요." action={startNewMenu} actionLabel="첫 메뉴 등록" />}
+      </section>
+      {(isNew || selectedMenu) && <OwnerMenuEditor key={`${isNew ? "new" : selectedMenu?.id}-${selectedCafeId}`} menu={isNew ? null : selectedMenu} cafe={selectedCafe} onSave={saveMenu} onDelete={deleteMenu} />}
+    </div> : <Empty title="먼저 카페 관리 권한을 승인받아 주세요" body="관리 권한이 활성화되면 해당 카페의 메뉴를 등록할 수 있어요." action={() => onNavigate("cafes")} actionLabel="내 카페 보기" />}
+  </section>;
+}
+
 function toHoursText(value) {
   if (!value) return "";
   if (typeof value === "string") return value;
@@ -1001,6 +1100,119 @@ function OwnerBeanPage() {
       {(isNew || selectedBean) && <OwnerBeanEditor key={`${isNew ? "new" : selectedBean?.id}-${selectedCafeId}`} bean={isNew ? null : selectedBean} cafe={selectedCafe} relationship={relationship} onSave={saveBean} onToggleLink={setLink} />}
     </div> : <Empty title="먼저 관리할 카페를 신청해 주세요" body="카페가 연결되면 그 카페의 원두를 등록할 수 있어요." action={() => { window.location.href = "/owner/cafes"; }} actionLabel="내 카페로 이동" />}
   </section>;
+}
+
+function OwnerMenuEditor({ menu, cafe, onSave, onDelete }) {
+  const fileInputRef = useRef(null);
+  const [form, setForm] = useState({ name: "", category: "", description: "", price: "" });
+  const [photo, setPhoto] = useState(null);
+  const [removePhoto, setRemovePhoto] = useState(false);
+  const [photoPreview, setPhotoPreview] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
+  const [photoError, setPhotoError] = useState("");
+
+  useEffect(() => {
+    setForm(menu ? {
+      name: menu.name || "", category: menu.category || "", description: menu.description || "",
+      price: menu.price ?? "",
+    } : { name: "", category: "", description: "", price: "" });
+    setPhoto(null);
+    setRemovePhoto(false);
+    setSaved(false);
+    setError("");
+    setPhotoError("");
+  }, [menu?.id]);
+
+  useEffect(() => {
+    if (photo) {
+      const objectUrl = URL.createObjectURL(photo);
+      setPhotoPreview(objectUrl);
+      return () => URL.revokeObjectURL(objectUrl);
+    }
+    setPhotoPreview(menu?.hasPhoto && !removePhoto ? `${apiBase}/menu-images/${menu.id}` : "");
+    return undefined;
+  }, [photo, menu?.id, menu?.hasPhoto, removePhoto]);
+
+  const change = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }));
+
+  function selectPhoto(event) {
+    const nextFile = event.target.files?.[0] || null;
+    setPhotoError("");
+    if (!nextFile) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(nextFile.type)) {
+      setPhotoError("JPG, PNG 또는 WebP 사진을 첨부해 주세요.");
+      event.target.value = "";
+      return;
+    }
+    if (nextFile.size > 5 * 1024 * 1024) {
+      setPhotoError("메뉴 사진은 5MB 이하로 첨부해 주세요.");
+      event.target.value = "";
+      return;
+    }
+    setPhoto(nextFile);
+    setRemovePhoto(false);
+  }
+
+  function clearPhoto() {
+    setPhoto(null);
+    setRemovePhoto(false);
+    setPhotoError("");
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setSaved(false);
+    setError("");
+    try {
+      const payload = { ...form, price: form.price === "" ? null : Number(form.price) };
+      if (photo) {
+        payload.photo = { mimeType: photo.type, size: photo.size, dataUrl: await readFileAsDataUrl(photo) };
+      }
+      if (removePhoto) payload.removePhoto = true;
+      await onSave(payload);
+      setPhoto(null);
+      setRemovePhoto(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      setSaved(true);
+    } catch (requestError) { setError(requestError.message); }
+    finally { setBusy(false); }
+  }
+
+  async function removeMenu() {
+    if (!menu || !window.confirm(`“${menu.name}” 메뉴를 삭제할까요?`)) return;
+    setBusy(true);
+    setError("");
+    try { await onDelete(); }
+    catch (requestError) { setError(requestError.message); }
+    finally { setBusy(false); }
+  }
+
+  return <aside className="ops-detail-panel ops-menu-editor">
+    <div className="ops-detail-head"><div><h2>{menu ? menu.name : "새 메뉴"}</h2><p>{cafe?.name || "카페 미선택"}</p></div>{menu && <Badge status={menu.status} />}</div>
+    <form onSubmit={submit} className="ops-owner-form">
+      <Field label="메뉴 이름" value={form.name} onChange={change("name")} placeholder="예: 바닐라 라테" required />
+      <Field label="메뉴 분류" value={form.category} onChange={change("category")} placeholder="예: 커피, 논커피, 디저트" />
+      <Field label="설명" value={form.description} onChange={change("description")} type="textarea" rows={3} placeholder="재료나 맛, 메뉴의 특징을 알려 주세요." />
+      <Field label="가격(원)" type="number" min={0} max={100000000} value={form.price} onChange={change("price")} placeholder="선택 입력" hint="가격을 비워 두어도 메뉴를 공개할 수 있어요." />
+      <div className="ops-menu-photo-picker">
+        <label className="ops-field" htmlFor="owner-menu-photo"><span>메뉴 사진 <small className="ops-optional-label">선택</small></span><input ref={fileInputRef} id="owner-menu-photo" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" onChange={selectPhoto} disabled={busy} /><small>JPG, PNG 또는 WebP · 최대 5MB</small></label>
+        <div className="ops-menu-photo-current">
+          <div className="ops-menu-photo-preview">{photoPreview ? <img src={photoPreview} alt={form.name ? `${form.name} 사진 미리보기` : "메뉴 사진 미리보기"} /> : <Icon name="coffee" size={24} />}</div>
+          <div><strong>{photo ? photo.name : photoPreview ? "등록한 사진" : "사진 없음"}</strong><small>{photo ? `${(photo.size / (1024 * 1024)).toFixed(2)}MB` : photoPreview ? "고객 화면에 함께 표시돼요." : "사진을 첨부하면 메뉴에 표시돼요."}</small></div>
+          {photo && <button type="button" className="ops-button-secondary" onClick={clearPhoto} disabled={busy}>선택 취소</button>}
+          {!photo && menu?.hasPhoto && !removePhoto && <button type="button" className="ops-button-secondary" onClick={() => { setRemovePhoto(true); setPhotoError(""); }} disabled={busy}>사진 삭제</button>}
+          {!photo && removePhoto && <button type="button" className="ops-button-secondary" onClick={() => setRemovePhoto(false)} disabled={busy}>삭제 취소</button>}
+        </div>
+          {photoError && <p className="ops-business-document-error" role="alert">{photoError}</p>}
+      </div>
+      <ErrorLine error={error} />{saved && <p className="ops-form-success" role="status">{cafe?.status === "published" ? "저장했어요. 고객 화면에 바로 반영됐어요." : "저장했어요. 카페가 공개된 뒤 고객에게 보여요."}</p>}
+      <div className="ops-action-row">{menu && <button type="button" className="ops-button-secondary" onClick={removeMenu} disabled={busy}>메뉴 삭제</button>}<button className="ops-button-primary" disabled={busy || !cafe}>{busy ? "저장 중…" : menu ? "변경 내용 저장" : "메뉴 저장"}</button></div>
+    </form>
+  </aside>;
 }
 
 function OwnerBeanEditor({ bean, cafe, relationship, onSave, onToggleLink }) {
