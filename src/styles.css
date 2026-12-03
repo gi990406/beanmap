@@ -21,7 +21,7 @@
   background: #f8f6f2;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
+  -webkit-font-smoothing: auto;
   --espresso: #35271f;
   --roast: #8d674c;
   --cream: #f4efe6;
@@ -455,6 +455,151 @@ input::placeholder { color: #756c64; opacity: 1; }
   .cafe-row { grid-template-columns: 132px minmax(0, 1fr); gap: 14px; }
   .cafe-image-button { width: 132px; }
   .map-results-layout { grid-template-columns: minmax(0, 1fr); }.map-selection-panel { grid-column: 1; grid-row: 2; }.map-list-under { grid-row: 3; }
+}
+
+/* Readable type roles for the customer surface. */
+.app-shell .main-content :is(p, small) {
+  font-size: max(13px, .88em);
+  font-weight: 500;
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.app-shell .main-content :is(.cafe-meta-line, .district-label, .crowd-status, .crowd-meta, .results-heading > span, .result-summary, .selection-meta, .tag, .bean-link-source, .source-note, .explore-source, .content-disclaimer, .map-list-row small) {
+  font-size: max(12.5px, .82em);
+  font-weight: 500;
+  line-height: 1.45;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.app-shell .main-content :is(.filter-chip, .view-switch button, .crowd-report-toggle, .crowd-report-options button, .map-controls .map-control-button, .button-primary, .button-secondary, .load-more-button, .text-action, .market-sort, .home-location-retry, .my-account-toggle button, .my-account-logout) {
+  font-size: max(12.5px, .82em);
+  font-weight: 600;
+}
+
+.app-shell .bottom-nav button span {
+  font-size: max(11.5px, .78em);
+  font-weight: 500;
+}
+
+.crowd-report-control.compact .crowd-report-toggle {
+  min-height: 44px;
+  padding: 0 11px;
+}
+
+.crowd-report-options {
+  width: 100%;
+  min-width: 0;
+  gap: 10px;
+  padding: 14px;
+}
+
+.crowd-report-options > span {
+  display: block;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.crowd-report-options > div {
+  gap: 8px;
+}
+
+.crowd-report-options button {
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: normal;
+}
+
+.crowd-report-options > .crowd-location-check {
+  align-self: stretch;
+  width: 100%;
+  min-height: 46px;
+  border-color: #b9c5b0;
+  background: #edf1e9;
+  color: #40563b;
+}
+
+.crowd-report-options > small {
+  color: #534c43;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.55;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.crowd-report-options .crowd-login-cta {
+  width: 100%;
+  min-height: 50px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 0 15px;
+  border: 1px solid #52694c;
+  border-radius: 10px;
+  background: #52694c;
+  color: white;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: left;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.crowd-report-options .crowd-login-cta > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.crowd-report-options .crowd-login-cta:hover {
+  border-color: #40563b;
+  background: #40563b;
+  color: white;
+}
+
+.crowd-report-options .crowd-login-cta:focus-visible {
+  outline: 3px solid #758766;
+  outline-offset: 3px;
+}
+
+.crowd-report-message {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.crowd-card-row:has(.crowd-report-options) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.crowd-card-row:has(.crowd-report-options) .crowd-report-control.compact {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+
+@media (max-width: 760px) {
+  .cafe-row:has(.crowd-report-options) .crowd-card-row {
+    width: calc(100% + 118px);
+    margin-left: -118px;
+  }
+}
+
+@media (max-width: 380px) {
+  .cafe-row:has(.crowd-report-options) .crowd-card-row {
+    width: calc(100% + 90px);
+    margin-left: -90px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
