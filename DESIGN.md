@@ -100,7 +100,7 @@ components:
 
 BEANMAP keeps cafe discovery familiar: a visitor can search Kakao places by area, switch between map and list, then open a cafe result. A linked bean appears when BEANMAP has a real catalog relationship for that cafe. The visual system uses the supplied coffee-pin mark and palette, Korean sans-serif typography, clear labels, and moderate information density.
 
-Warm cream and paper surfaces carry the browsing experience. Espresso provides strong text and primary actions; roast colors identify coffee details, and forest marks selection and active navigation. Cafe names, categories, addresses, coordinates, and map links in Cafe Search come from Kakao Places when a JavaScript key is configured. Introductions, hours, tags, beans, and cafe-to-bean links come from approved owner entries. Crowd status prefers recent reports by signed-in visitors whose device location was confirmed at the cafe. If no report exists, it may show an explicitly labeled estimate from visitors who opted in to foreground web location. Coordinates stay on the device for this estimate; the server temporarily holds only a cafe ID signal and expires it after 90 seconds. The interface does not claim exact seat counts.
+Warm cream and paper surfaces carry the browsing experience. Espresso provides strong text and primary actions; roast colors identify coffee details, and forest marks selection and active navigation. Cafe names, categories, addresses, coordinates, and map links in Cafe Search come from Kakao Places when a JavaScript key is configured. Introductions, hours, tags, beans, and cafe-to-bean links come from approved owner entries. Active owners publish cafe menus as soon as they save them; a menu appears to customers only while its cafe is public. Crowd status prefers recent reports by signed-in visitors whose device location was confirmed at the cafe. If no report exists, it may show an explicitly labeled estimate from visitors who opted in to foreground web location. Coordinates stay on the device for this estimate; the server temporarily holds only a cafe ID signal and expires it after 90 seconds. The interface does not claim exact seat counts.
 
 **Key Characteristics:**
 - Familiar Kakao map and list controls, with a BEANMAP bean link only when one is associated with the selected cafe.
@@ -108,6 +108,7 @@ Warm cream and paper surfaces carry the browsing experience. Espresso provides s
 - Warm, restrained surfaces with forest selection states.
 - Clear source labels for Kakao place data and sample labels for illustrative crowd, bean, and price details.
 - Responsive web/PWA structure with five mobile tabs.
+- Direct cafe menu management: owners enter menu names and descriptions, with optional categories, prices, and photos. Customer detail uses compact rows and shows a photo thumbnail only when the owner supplies one.
 
 ## Colors
 
@@ -194,6 +195,11 @@ Cards use 12–16px corners; controls use 8–12px corners, and filter chips use
 - Cafe image or location-category block and facts share a two-column row. A verified bean title and direct open action sit below the cafe information when a catalog link exists.
 - Selecting a map label highlights the matching cafe, updates the map selection panel, and scrolls the corresponding list result into view. Reduced-motion preferences switch the scroll to an instant state change.
 
+### Cafe Menu
+- Customer cafe detail lists public menu items after cafe facts. Each row shows the owner-entered name, category when present, description when present, and price; a supplied photo appears as a small square thumbnail.
+- Owner menu controls use the existing business workspace forms and responsive list/detail layout. Saving publishes immediately when the cafe itself is public; administrators can hide or restore a menu.
+- Do not create placeholder imagery or sample menu content when an owner has not supplied it.
+
 ### Map Pin
 - The cafe label uses the roast surface and a short transform/background transition. Its selected state uses forest, matching the selected result.
 
@@ -202,6 +208,7 @@ Cards use 12–16px corners; controls use 8–12px corners, and filter chips use
 ### Do:
 - **Do** keep map and list switching visible and familiar on phone layouts.
 - **Do** show a cafe's linked bean beside its result when a verified catalog relationship exists.
+- **Do** show owner-entered cafe menus in cafe details and respect the cafe's own visibility state.
 - **Do** show source, freshness, recent on-site reporter count, and the configured table-count threshold for crowd status.
 - **Do** explain the location check when offering crowd reports, and say that precise coordinates are not stored.
 - **Do** mark illustrative locations, distances, crowd data, products, and prices as examples.

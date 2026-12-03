@@ -6,7 +6,7 @@ import { useCrowdReports } from "./useCrowdReports.js";
 import { useCrowdPresence } from "./useCrowdPresence.js";
 import { useForegroundLocation } from "./useForegroundLocation.js";
 import { cafeCoordinates, mergeCafeResults, planCafeSearch } from "./cafeDiscovery.js";
-import { apiRequest } from "./api.js";
+import { apiBase, apiRequest } from "./api.js";
 import BusinessOps from "./BusinessOps.jsx";
 
 const navItems = [
@@ -312,8 +312,13 @@ function toCustomerCafe(cafe) {
     tags: cafe.tags || [],
     openingHours: cafe.openingHours || "",
     beans: cafe.beans || [],
+    menus: cafe.menus || [],
     distance: "",
   };
+}
+
+function cafeMenuPhotoUrl(menu) {
+  return menu?.hasPhoto ? `${apiBase}/menu-images/${menu.id}` : "";
 }
 
 function findNearestOwnerCafe(cafes, position) {
@@ -797,12 +802,20 @@ function BackHeading({ label, onBack, right }) {
 function CafeDetail({ cafe, beans, crowd, crowdLoading, crowdError, onReport, onRequireLogin, favorite, onBack, onFavorite, onOpenBean }) {
   const profile = cafe.beanmapProfile || null;
   const ownerTags = profile?.tags || cafe.tags || [];
+  const menus = cafe.menus || profile?.menus || [];
   const address = cafe.roadAddress || cafe.address || "주소를 확인할 수 없어요.";
   return <section className="detail-page cafe-detail"><BackHeading label="카페 정보" onBack={onBack} right={<button className={"icon-button" + (favorite ? " selected" : "")} onClick={onFavorite} aria-label={favorite ? "찜 해제" : "카페 찜하기"}><Icon name="heart" size={19} /></button>} />
     <div className="detail-hero live-place-hero"><KakaoPlaceMap cafe={cafe} /></div>
     <div className="detail-overview"><span className="district-label">{cafe.kakaoCategory || cafe.category || "카페"}</span><h1>{cafe.name}</h1><p>{profile?.description || "카페 소개는 점주가 공개하면 이곳에 표시해요."}</p>{ownerTags.length > 0 && <div className="detail-tags">{ownerTags.map((tag) => <span className="tag" key={tag}>{tag}</span>)}</div>}</div>
     <section className="crowd-detail-section"><div className="detail-section-head"><div><h2>지금 혼잡도</h2><p>카페 현장 위치를 확인한 손님의 최근 제보예요.</p></div></div><CrowdStatus crowd={crowd} loading={crowdLoading} error={crowdError} /><CrowdReportControl cafe={cafe} onReport={onReport} onRequireLogin={onRequireLogin} /></section>
     <div className="detail-facts"><div><span>카테고리</span><strong>{cafe.kakaoCategory || cafe.category || "카페"}</strong><small>장소 검색 정보</small></div>{cafe.roadAddress && <div><span>도로명 주소</span><strong>{cafe.roadAddress}</strong><small>장소 검색 정보</small></div>}{(!cafe.roadAddress || (cafe.address && cafe.address !== cafe.roadAddress)) && <div><span>{cafe.roadAddress ? "지번 주소" : "주소"}</span><strong>{cafe.address || address}</strong><small>장소 검색 정보</small></div>}<div><span>전화번호</span><strong>{cafe.phone || "전화번호가 등록되지 않았어요."}</strong><small>{cafe.phone ? "장소 검색 정보" : ""}</small></div><div><span>영업 시간</span><strong>{displayHours(profile?.openingHours)}</strong><small>{profile ? "점주 등록 정보 · 방문 전 매장에 확인해 주세요." : "점주 등록 정보 없음"}</small></div></div>
+    {(menus.length > 0 || cafe.beanmapCafeId) && <section className="cafe-menu-section"><div className="detail-section-head"><div><h2>카페 메뉴</h2><p>카페가 공개한 메뉴와 설명이에요.</p></div></div>
+      {menus.length ? <div className="cafe-menu-list">{menus.map((menu) => <article className={`cafe-menu-row${menu.hasPhoto ? " has-photo" : ""}`} key={menu.id}>
+        {menu.hasPhoto && <img className="cafe-menu-image" src={cafeMenuPhotoUrl(menu)} alt="" loading="lazy" />}
+        <div className="cafe-menu-copy"><div className="cafe-menu-heading">{menu.category && <span>{menu.category}</span>}<h3>{menu.name}</h3></div>{menu.description && <p>{menu.description}</p>}</div>
+        <strong className="cafe-menu-price">{formatPrice(menu.price)}</strong>
+      </article>)}</div> : <p className="muted-copy no-linked-bean">공개된 메뉴가 없어요.</p>}
+    </section>}
     <div className="trust-panel"><Icon name="pin" size={18} /><div><strong>정보 출처를 나눠 표시해요</strong><p>주소와 전화번호는 장소 검색 결과, 소개·영업 시간·원두는 점주가 공개한 정보예요. 영업 여부와 최신 운영 시간은 방문 전에 확인해 주세요.</p></div></div>
     {cafe.placeUrl && <a className="button-primary full place-info-link" href={cafe.placeUrl} target="_blank" rel="noreferrer">장소 사진·정보 보기<Icon name="arrow" size={17} /></a>}
     <div className="detail-section-head"><div><h2>이 카페와 연결된 원두</h2><p>점주가 이 카페에 연결해 공개한 원두예요.</p></div></div>
