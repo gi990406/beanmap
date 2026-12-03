@@ -48,11 +48,19 @@
 
 ### 운영 업데이트와 DB 백업
 
-새 코드를 서버에 반영한 후 다음 명령으로 이미지를 다시 빌드하고 컨테이너를 교체합니다. 명명된 MySQL 볼륨은 유지됩니다.
+배포 스크립트가 아직 서버 저장소에 없다면 한 번 `main`을 받아옵니다.
 
 ```sh
-docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+git pull --ff-only origin main
 ```
+
+그다음부터는 서버 저장소의 `main` 브랜치에서 아래 명령으로 최신 코드를 반영하고 배포합니다.
+
+```sh
+bash ./scripts/deploy.sh
+```
+
+스크립트는 작업 트리가 깨끗한지 확인하고, `origin/main`을 fast-forward로 반영합니다. 배포 전에 DB 백업을 만들고 `server/schema.sql`의 `CREATE TABLE IF NOT EXISTS` 선언을 기존 DB에도 적용한 뒤, 서비스를 빌드하고 Compose 헬스체크가 통과할 때까지 기다립니다. 명명된 MySQL 볼륨은 유지됩니다. 기존 컬럼을 변경하는 별도 SQL 마이그레이션이 추가된 경우에는 백업 후 해당 마이그레이션도 적용해야 합니다.
 
 DB 백업을 만들고 복원할 스크립트는 `scripts/`에 있습니다. 백업에는 회원 정보와 점주가 제출한 문서가 포함될 수 있습니다. 기본 `backups/` 폴더에는 14일분을 보관하며, 폴더 권한은 소유자만 접근하도록 설정됩니다. 서버 장애에 대비해 생성된 파일을 접근이 제한된 암호화 저장소에도 복사하세요.
 
