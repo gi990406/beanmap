@@ -51,13 +51,12 @@ export function useCrowdPresence(cafes, active = true) {
   const locations = useMemo(() => normalizeCafeLocations(cafes), [cafes]);
   const locationsRef = useRef(locations);
   locationsRef.current = locations;
-  const [enabled, setEnabled] = useState(false);
   const [status, setStatus] = useState("off");
   const [error, setError] = useState("");
   const visitorIdRef = useRef("");
 
   useEffect(() => {
-    if (!enabled || !active) {
+    if (!active) {
       setStatus("off");
       setError("");
       return undefined;
@@ -148,7 +147,7 @@ export function useCrowdPresence(cafes, active = true) {
           setError(locationError.code === locationError.PERMISSION_DENIED
             ? "위치 권한이 꺼져 있어요. 브라우저 설정에서 허용해 주세요."
             : locationError.code === locationError.TIMEOUT
-              ? "위치 확인 시간이 지났어요. 위치 추정을 다시 켜 주세요."
+              ? "위치 확인 시간이 지났어요. 지도에서 내 위치를 다시 확인해 주세요."
               : "기기 위치를 확인하지 못했어요. 위치 서비스를 확인해 주세요.");
         }, { enableHighAccuracy: true, maximumAge: 15_000, timeout: 20_000 });
       } catch {
@@ -199,19 +198,7 @@ export function useCrowdPresence(cafes, active = true) {
       visitorIdRef.current = "";
       try { window.sessionStorage.removeItem(presenceIdKey); } catch { /* Session storage is optional. */ }
     };
-  }, [enabled, active]);
+  }, [active]);
 
-  function enable() {
-    setError("");
-    setStatus("starting");
-    setEnabled(true);
-  }
-
-  function disable() {
-    setEnabled(false);
-    setStatus("off");
-    setError("");
-  }
-
-  return { enabled: enabled && active, status: active ? status : "off", error: active ? error : "", enable, disable };
+  return { enabled: active, status: active ? status : "off", error: active ? error : "" };
 }
