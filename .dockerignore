@@ -1,0 +1,9 @@
+.git
+.gitignore
+.env
+.env.*
+node_modules
+dist
+backups
+.DS_Store
+.impeccable
