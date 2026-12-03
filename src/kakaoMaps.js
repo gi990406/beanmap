@@ -115,12 +115,3 @@ export function normalizeKakaoPlace(place) {
     queueEnabled: false,
   };
 }
-
-export function getRegionCenter(region) {
-  const centers = {
-    "광주 · 동명동": { latitude: 35.1535, longitude: 126.9195 },
-    "서울 · 성수동": { latitude: 37.5445, longitude: 127.0560 },
-    "부산 · 전포동": { latitude: 35.1530, longitude: 129.0630 },
-  };
-  return centers[region] || { latitude: 36.3504, longitude: 127.3845 };
-}

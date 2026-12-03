@@ -828,9 +828,8 @@ async function handleApi(req, res) {
 
   if (path === "/api/cafes" && req.method === "GET") {
     const search = optionalText(url.searchParams.get("search"), "검색어", 120);
-    const values = [];
-    const filter = search ? "AND (c.place_name LIKE ? OR c.address LIKE ? OR c.intro LIKE ?)" : "";
-    if (search) values.push(`%${search}%`, `%${search}%`, `%${search}%`);
+    const values = (search || "").split(/\s+/).filter((term) => term && !/^(카페|cafe|café)$/iu.test(term));
+    const filter = values.map(() => "AND LOCATE(LOWER(?), LOWER(CONCAT_WS(' ', c.place_name, c.address, c.road_address, c.category, c.intro, c.tags))) > 0").join(" ");
     const [rows] = await pool.execute(
       `SELECT DISTINCT c.* FROM cafes c JOIN cafe_memberships cm ON cm.cafe_id = c.id AND cm.status = 'active'
        JOIN users u ON u.id = cm.user_id AND u.status = 'active'
