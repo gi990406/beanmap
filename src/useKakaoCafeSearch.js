@@ -73,8 +73,8 @@ export function useKakaoCafeSearch({ enabled, keyword, center }) {
                 try {
                   const response = await apiRequest(`/cafes/by-place?placeIds=${encodeURIComponent(placeIds.join(","))}`);
                   profiles = response.cafes || [];
-                } catch (error) {
-                  profileError = error.message || "카페 운영 정보를 불러오지 못했어요.";
+                } catch {
+                  profileError = "카페 소개와 원두 정보를 불러오지 못했어요.";
                 }
               }
               if (cancelled || generation !== generationRef.current) return;
@@ -116,12 +116,12 @@ export function useKakaoCafeSearch({ enabled, keyword, center }) {
           setState((current) => ({
             ...current,
             status: "error",
-            error: "장소 검색에 실패했어요. 검색 설정과 네트워크 연결을 확인한 뒤 다시 시도해 주세요.",
+            error: "카페를 불러오지 못했어요. 다시 검색해 주세요.",
           }));
         }, options);
-      } catch (error) {
+      } catch {
         if (cancelled || generation !== generationRef.current) return;
-        setState({ ...initialState, status: "error", error: error?.message || "장소 정보를 불러오지 못했어요." });
+        setState({ ...initialState, status: "error", error: "카페를 불러오지 못했어요. 잠시 후 다시 시도해 주세요." });
       }
     }, 320);
 

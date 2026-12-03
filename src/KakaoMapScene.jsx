@@ -12,7 +12,7 @@ function Icon({ name, size = 20 }) {
   return <svg {...shared}>{paths[name]}</svg>;
 }
 
-export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = false, center, userPosition, viewportRevision, onSearchHere }) {
+export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = false, center, userPosition, viewportRevision, onSearchHere, onMyLocation, locating = false, onOpenMap }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const overlaysRef = useRef([]);
@@ -150,13 +150,17 @@ export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = 
     <div ref={containerRef} className="map-canvas" aria-hidden={status !== "ready"} />
     {status !== "ready" && <div className="map-state" role="status">
       <span className="map-state-icon"><Icon name="map" size={24} /></span>
-      {status === "unconfigured" ? <><strong>지도를 연결해 주세요</strong><span>지도 설정을 완료하면 주변 카페를 찾을 수 있어요.</span></> : null}
+      {status === "unconfigured" ? <><strong>지도를 표시할 수 없어요</strong><span>카페 정보는 목록에서 확인해 주세요.</span></> : null}
       {status === "loading" ? <><strong>지도를 불러오는 중이에요</strong><span>잠시만 기다려 주세요.</span></> : null}
-      {status === "error" ? <><strong>지도를 불러오지 못했어요</strong><span>JavaScript 키와 등록된 도메인, 네트워크 연결을 확인해 주세요.</span><button type="button" className="button-secondary" onClick={() => setRetryCount((count) => count + 1)}>다시 불러오기</button></> : null}
+      {status === "error" ? <><strong>지도를 불러오지 못했어요</strong><span>카페 목록에서 정보를 확인하거나 다시 시도해 주세요.</span><button type="button" className="button-secondary" onClick={() => setRetryCount((count) => count + 1)}>지도 다시 불러오기</button></> : null}
     </div>}
-    {expanded && status === "ready" && <button type="button" className="map-search-here" onClick={() => {
-      const mapCenter = mapRef.current?.getCenter();
-      if (mapCenter) onSearchHere?.({ latitude: mapCenter.getLat(), longitude: mapCenter.getLng() });
-    }}><Icon name="search" size={15} />현재 지도에서 검색</button>}
+    <div className="map-controls">
+      {expanded && status === "ready" && onSearchHere && <button type="button" className="map-control-button map-search-here" onClick={() => {
+        const mapCenter = mapRef.current?.getCenter();
+        if (mapCenter) onSearchHere({ latitude: mapCenter.getLat(), longitude: mapCenter.getLng() });
+      }}><Icon name="search" size={15} />현재 지도에서 검색</button>}
+      {onMyLocation && <button type="button" className="map-control-button map-location-button" onClick={onMyLocation} disabled={locating} aria-label={locating ? "현재 위치를 확인하고 있어요" : "내 위치로 이동"}><Icon name="pin" size={16} />내 위치</button>}
+      {!expanded && onOpenMap && <button type="button" className="map-control-button map-preview-button" onClick={onOpenMap}><Icon name="map" size={15} />지도 보기<Icon name="arrow" size={15} /></button>}
+    </div>
   </div>;
 }

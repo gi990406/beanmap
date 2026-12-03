@@ -7,17 +7,10 @@
 ### 시작하기
 
 1. `.env.example`을 `.env`로 복사하고 DB 비밀번호, 관리자 아이디·이메일·비밀번호, Kakao JavaScript 키를 채웁니다. 관리자 아이디는 3~64자의 영문 소문자, 숫자, 점, 밑줄, 하이픈을 사용할 수 있습니다. 관리자 비밀번호는 길이나 특수문자 제한 없이 설정할 수 있으며 비워 둘 수 없습니다.
-2. MySQL과 API를 시작합니다.
+2. MySQL, API, 고객 웹을 시작합니다.
 
    ```sh
    docker compose up --build -d
-   ```
-
-3. 고객 웹을 실행합니다.
-
-   ```sh
-   npm install
-   npm run dev
    ```
 
 고객 화면은 `http://localhost:5173`, 점주 페이지는 `http://localhost:5173/owner`, 관리자 페이지는 `http://localhost:5173/admin`에서 확인할 수 있습니다. API 상태는 `http://localhost:8787/api/health`에서 확인합니다. Kakao SDK 도메인과 API의 `WEB_ORIGIN`을 이 주소와 맞춰야 합니다. 관리자는 `.env`의 `ADMIN_ID`와 `ADMIN_PASSWORD`로 로그인하며, 이메일은 계정 연락처로 보관합니다. 처음 API가 시작될 때 `.env`의 `ADMIN_EMAIL`과 `ADMIN_PASSWORD`로 관리자 계정을 만듭니다. 계정이 이미 있으면 `ADMIN_ID`는 설정값으로 갱신하고 비밀번호는 덮어쓰지 않습니다. 기본 예시 아이디는 `admin`이며 실제 운영 전 `.env`에서 변경하세요.
@@ -103,7 +96,7 @@ MySQL 초기 스키마는 새 데이터 볼륨을 처음 만들 때 한 번 적�
 - `/api/owner/*`: 로그인한 점주의 카페·메뉴·원두 관리
 - `/api/admin/*`: 관리자 전용 회원·점주 요청·카페·원두·결제 관리
 
-브라우저의 세션 쿠키는 HTTP 개발 환경에서 `COOKIE_SECURE=false`를 사용합니다. HTTPS 배포에서는 `COOKIE_SECURE=true`와 해당 배포 도메인의 `WEB_ORIGIN`을 설정해야 합니다. API와 데이터베이스는 Docker Compose로 실행하고, 고객 Vite 앱은 개발 중 호스트에서 실행합니다.
+브라우저의 세션 쿠키는 HTTP 개발 환경에서 `COOKIE_SECURE=false`를 사용합니다. HTTPS 배포에서는 `COOKIE_SECURE=true`와 해당 배포 도메인의 `WEB_ORIGIN`을 설정해야 합니다. 로컬 개발에서는 Docker Compose가 API, 데이터베이스, 고객 Vite 앱을 함께 실행합니다.
 
 MySQL 초기 스키마는 새 데이터 볼륨을 만들 때 한 번 적용됩니다. 기존 볼륨은 API 시작 시 관리자 아이디 컬럼·인덱스, 손님 혼잡도 제보 테이블과 위치 확인 표시, 카페 혼잡도 설정 컬럼, 메뉴 테이블을 자동으로 준비합니다. 카페 정보 변경 요청 테이블이 아직 없는 기존 볼륨에는 [카페 정보 변경 마이그레이션](server/migrations/20261202-cafe-profile-changes.sql)을 적용하세요. 메뉴 테이블의 수동 적용 SQL은 [메뉴 마이그레이션](server/migrations/20261203-cafe-menus.sql)에 있습니다.
 
