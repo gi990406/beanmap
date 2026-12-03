@@ -4,6 +4,7 @@ import KakaoPlaceMap from "./KakaoPlaceMap.jsx";
 import { useKakaoCafeSearch } from "./useKakaoCafeSearch.js";
 import { useCrowdReports } from "./useCrowdReports.js";
 import { useCrowdPresence } from "./useCrowdPresence.js";
+import { useForegroundLocation } from "./useForegroundLocation.js";
 import { apiRequest } from "./api.js";
 import BusinessOps from "./BusinessOps.jsx";
 
@@ -52,6 +53,12 @@ function formatWeight(weightGrams) {
     : "중량 미등록";
 }
 
+function formatCafeDistance(distanceMeters) {
+  if (distanceMeters < 1000) return `${Math.max(10, Math.round(distanceMeters / 10) * 10)}m`;
+  const distanceKm = distanceMeters / 1000;
+  return `${distanceKm.toFixed(distanceKm < 10 ? 1 : 0)}km`;
+}
+
 function readSavedValue(key, fallback) {
   try {
     const saved = window.localStorage.getItem(key);
@@ -59,6 +66,18 @@ function readSavedValue(key, fallback) {
   } catch {
     return fallback;
   }
+}
+
+function readInitialTab() {
+  const requested = new URLSearchParams(window.location.search).get("tab");
+  return navItems.some((item) => item.id === requested) ? requested : "explore";
+}
+
+function writeTabToUrl(tab) {
+  const url = new URL(window.location.href);
+  if (tab === "explore") url.searchParams.delete("tab");
+  else url.searchParams.set("tab", tab);
+  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
 }
 
 const crowdLabels = { calm: "여유", moderate: "보통", busy: "혼잡" };
@@ -296,6 +315,28 @@ function toCustomerCafe(cafe) {
   };
 }
 
+function getCafeCoordinates(cafe) {
+  if (cafe.latitude === null || cafe.latitude === undefined || cafe.longitude === null || cafe.longitude === undefined) return null;
+  const latitude = Number(cafe.latitude);
+  const longitude = Number(cafe.longitude);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)
+    || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return null;
+  return { latitude, longitude };
+}
+
+function findNearestOwnerCafe(cafes, position) {
+  if (!position) return null;
+
+  return cafes.reduce((nearest, cafe) => {
+    const coordinates = getCafeCoordinates(cafe);
+    if (!coordinates) return nearest;
+    const distanceMeters = metersBetween(position, coordinates);
+    return !nearest || distanceMeters < nearest.distanceMeters
+      ? { cafe: toCustomerCafe(cafe), distanceMeters }
+      : nearest;
+  }, null);
+}
+
 function displayHours(hours) {
   if (!hours) return "영업 시간을 등록하지 않았어요.";
   if (typeof hours === "string") return hours;
@@ -347,9 +388,9 @@ function BeanCard({ bean, onOpen, onAdd, inCart = false }) {
 }
 
 function CustomerApp() {
-  const [activeTab, setActiveTab] = useState("explore");
+  const [activeTab, setActiveTab] = useState(readInitialTab);
   const [page, setPage] = useState(null);
-  const [previousTab, setPreviousTab] = useState("explore");
+  const [previousTab, setPreviousTab] = useState(readInitialTab);
   const [query, setQuery] = useState("");
   const [beanQuery, setBeanQuery] = useState("");
   const [filter, setFilter] = useState("전체");
@@ -368,6 +409,10 @@ function CustomerApp() {
   const [catalogState, setCatalogState] = useState("loading");
   const [catalogError, setCatalogError] = useState("");
   const [catalogRetry, setCatalogRetry] = useState(0);
+
+  const hasLocatedOwnerCafe = cafes.some((cafe) => getCafeCoordinates(cafe) !== null);
+  const foregroundLocation = useForegroundLocation(!page && activeTab === "home" && catalogState === "success" && hasLocatedOwnerCafe);
+  const nearestOwnerCafe = useMemo(() => findNearestOwnerCafe(cafes, foregroundLocation.position), [cafes, foregroundLocation.position]);
 
   const cafeSearch = useKakaoCafeSearch({ region, query, filter, center: searchCenter });
   const visibleCafes = cafeSearch.results;
@@ -453,6 +498,7 @@ function CustomerApp() {
   const goTab = (tab) => {
     setPage(null);
     setActiveTab(tab);
+    writeTabToUrl(tab);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -464,14 +510,14 @@ function CustomerApp() {
     ...cafes.map(toCustomerCafe),
   ], [currentCafe, visibleCafes, cafes]);
   const crowd = useCrowdReports(crowdTargets);
-  const crowdPresence = useCrowdPresence(crowdTargets);
+  const crowdPresence = useCrowdPresence(crowdTargets, !page && activeTab === "explore");
   return <div className="app-shell">
     <header className="topbar">
       <div className="topbar-inner">
         <button className="brand-button" onClick={() => goTab("home")} aria-label="BEANMAP 홈"><img src="/beanmap-logo.svg" alt="BEANMAP" /></button>
         <div className="topbar-center">
-          {!page && <button className="region-button" onClick={() => setRegionOpen(!regionOpen)} aria-expanded={regionOpen}><Icon name="pin" size={17} /><span>{region}</span><span className="region-caret" /></button>}
-          {regionOpen && <div className="region-menu" role="menu">{["광주 · 동명동", "서울 · 성수동", "부산 · 전포동"].map((item) => <button key={item} role="menuitem" className={region === item ? "current" : ""} onClick={() => { setRegion(item); setSearchCenter(null); setSelectedCafe(null); setRegionOpen(false); setActiveTab("explore"); setPage(null); }}>{item}<span>{region === item ? "검색 중" : "검색 지역"}</span></button>)}</div>}
+          {!page && activeTab !== "home" && <button className="region-button" onClick={() => setRegionOpen(!regionOpen)} aria-expanded={regionOpen}><Icon name="pin" size={17} /><span>{region}</span><span className="region-caret" /></button>}
+          {regionOpen && activeTab !== "home" && <div className="region-menu" role="menu">{["광주 · 동명동", "서울 · 성수동", "부산 · 전포동"].map((item) => <button key={item} role="menuitem" className={region === item ? "current" : ""} onClick={() => { setRegion(item); setSearchCenter(null); setSelectedCafe(null); setRegionOpen(false); setActiveTab("explore"); setPage(null); writeTabToUrl("explore"); }}>{item}<span>{region === item ? "검색 중" : "검색 지역"}</span></button>)}</div>}
         </div>
         <button className="cart-top-button" onClick={() => openPage("cart")} aria-label={"장바구니, " + cartCount + "개 상품"}><Icon name="cart" size={20} />{cartCount > 0 && <span className="cart-count">{cartCount}</span>}</button>
       </div>
@@ -484,7 +530,7 @@ function CustomerApp() {
         {page?.type === "bean" && <BeanDetail bean={currentBean} cafes={(currentBean.cafes || []).map((cafe) => toCustomerCafe({ ...cafe, beans: [currentBean] }))} onBack={closePage} onAdd={() => addToCart(currentBean)} onOpenCafe={(cafe) => openPage("cafe", cafe)} />}
         {page?.type === "cart" && <CartPage lines={cartLines} onBack={closePage} onQuantity={changeQuantity} onBrowse={() => goTab("beans")} total={cartTotal} />}
         {!page && activeTab === "explore" && <ExplorePage region={region} query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} viewMode={viewMode} setViewMode={setViewMode} cafes={visibleCafes} selectedCafe={selectedCafe} setSelectedCafe={setSelectedCafe} onOpenCafe={(cafe) => openPage("cafe", cafe)} onOpenBean={(bean) => openPage("bean", bean)} favorites={favorites} onFavorite={toggleFavorite} crowds={crowd.crowds} crowdLoading={crowd.loadState === "loading"} crowdError={crowd.loadError} onReport={crowd.submitReport} onRequireLogin={() => goTab("my")} searchState={cafeSearch.status} searchError={cafeSearch.error} profileError={cafeSearch.profileError} searchConfigured={cafeSearch.configured} onRetrySearch={cafeSearch.retry} onLoadMore={cafeSearch.loadMore} hasMore={cafeSearch.hasMore} onSearchHere={setSearchCenter} crowdPresence={crowdPresence} />}
-        {!page && activeTab === "home" && <HomePage cafes={cafes.map(toCustomerCafe)} beans={beans} state={catalogState} error={catalogError} onRetry={() => setCatalogRetry((count) => count + 1)} onGoExplore={() => goTab("explore")} onGoBeans={() => goTab("beans")} onOpenCafe={(cafe) => openPage("cafe", cafe)} onOpenBean={(bean) => openPage("bean", bean)} />}
+        {!page && activeTab === "home" && <HomePage cafes={cafes.map(toCustomerCafe)} nearestCafe={nearestOwnerCafe} location={foregroundLocation} beans={beans} state={catalogState} error={catalogError} onRetry={() => setCatalogRetry((count) => count + 1)} onRetryLocation={foregroundLocation.retry} onGoExplore={() => goTab("explore")} onGoBeans={() => goTab("beans")} onOpenCafe={(cafe) => openPage("cafe", cafe)} onOpenBean={(bean) => openPage("bean", bean)} />}
         {!page && activeTab === "beans" && <BeansPage beans={visibleBeans} query={beanQuery} setQuery={setBeanQuery} cart={cart} state={catalogState} error={catalogError} onRetry={() => setCatalogRetry((count) => count + 1)} onOpenBean={(bean) => openPage("bean", bean)} onAdd={addToCart} />}
         {!page && activeTab === "waiting" && <WaitingPage region={region} onExplore={() => goTab("explore")} />}
         {!page && activeTab === "my" && <MyPage cafes={savedCafeList} favorites={favorites} onOpenCafe={(cafe) => openPage("cafe", cafe)} onGoBeans={() => goTab("beans")} cartCount={cartCount} />}
@@ -546,16 +592,68 @@ function EmptyState({ title, body, action, label }) {
   return <div className="empty-state"><span className="empty-icon"><Icon name="search" size={24} /></span><h3>{title}</h3><p>{body}</p>{action && <button className="button-secondary" onClick={action}>{label}</button>}</div>;
 }
 
-function HomePage({ cafes, beans, state, error, onRetry, onGoExplore, onGoBeans, onOpenCafe, onOpenBean }) {
-  const featuredCafe = cafes[0];
+function NearbyLoadingCard({ title, detail }) {
+  return <div className="nearby-loading-card" role="status">
+    <span className="nearby-loading-art" aria-hidden="true"><Icon name="pin" size={25} /></span>
+    <div><strong>{title}</strong><p>{detail}</p></div>
+  </div>;
+}
+
+function HomeLocationPanel({ location, onRetry }) {
+  const messages = {
+    idle: ["주변 카페를 찾을 준비를 하고 있어요", "브라우저에서 위치 접근을 허용하면 가까운 카페를 보여드려요."],
+    requesting: ["현재 위치를 확인하고 있어요", "브라우저에서 위치 접근을 허용하면 가까운 카페를 찾을게요."],
+    ready: ["현재 위치로 가까운 카페를 찾았어요", "홈을 보고 있는 동안 기기 안에서 카페까지 거리를 계산해요."],
+    paused: ["위치 확인을 잠시 멈췄어요", "홈 화면이 다시 보이면 위치 확인을 이어갈게요."],
+  };
+  const failed = ["denied", "unavailable", "unsupported", "insecure"].includes(location.status);
+  const [title, detail] = messages[location.status] || ["현재 위치를 확인해 주세요", "가까운 점주 등록 카페를 찾으려면 위치 권한이 필요해요."];
+  const failedTitle = location.status === "denied" ? "위치 권한을 확인해 주세요" : "현재 위치를 확인하지 못했어요";
+  const canRetry = ["denied", "unavailable", "ready"].includes(location.status);
+
+  return <div className={`home-location-panel${failed ? " failed" : ""}`} role="group" aria-label="현재 위치 확인">
+    <span className="home-location-icon"><Icon name="pin" size={21} /></span>
+    <div className="home-location-copy">
+      <strong aria-live="polite" aria-atomic="true">{failed ? failedTitle : title}</strong>
+      <p>{failed ? location.error : detail}</p>
+    </div>
+    {canRetry && <button type="button" className="home-location-retry" onClick={onRetry}>{location.status === "ready" ? "위치 새로고침" : "다시 확인"}</button>}
+    <p className="home-location-privacy">좌표는 이 기기에서 거리 계산에만 사용하고 저장하거나 서버로 보내지 않아요. 홈을 벗어나거나 화면이 숨겨지면 확인을 멈춰요.</p>
+  </div>;
+}
+
+function HomePage({ cafes, nearestCafe, location, beans, state, error, onRetry, onRetryLocation, onGoExplore, onGoBeans, onOpenCafe, onOpenBean }) {
   const featuredBean = beans[0];
+  const hasLocatedCafe = cafes.some((cafe) => getCafeCoordinates(cafe) !== null);
+  const locationFailed = ["denied", "unavailable", "unsupported", "insecure"].includes(location.status);
+
   return <section className="home-page">
-    <div className="home-intro"><div className="home-copy"><h1>좋아하는 한 잔이<br />있는 곳으로</h1><p>주변 카페를 찾고, 점주가 소개한 원두를 함께 살펴보세요.</p><button className="button-primary" onClick={onGoExplore}>카페 둘러보기<Icon name="arrow" size={17} /></button></div><div className="home-art"><img src="/images/coffee-brewing.jpg" alt="" /><span>BEANMAP COFFEE NOTE</span></div></div>
-    <div className="home-section-head"><div><h2>점주가 소개한 카페</h2><p>장소 정보와 점주 소개를 함께 확인해요</p></div><button className="text-action" onClick={onGoExplore}>카페 찾기<Icon name="arrow" size={15} /></button></div>
-    {state === "loading" ? <div className="search-progress" role="status"><span className="loading-dot" />카페와 원두 정보를 불러오고 있어요…</div>
+    <div className="home-section-head"><div><h1>내 주변 점주 등록 카페</h1><p>위치 정보가 등록된 공개 카페 중 가장 가까운 곳이에요</p></div><button className="text-action" onClick={onGoExplore}>카페 찾기<Icon name="arrow" size={15} /></button></div>
+    {state === "loading" ? <NearbyLoadingCard title="공개된 카페 정보를 불러오고 있어요" detail="승인된 점주 등록 카페를 확인하고 있어요." />
       : state === "error" ? <div className="search-error" role="alert"><span>{error}</span><button type="button" onClick={onRetry}>다시 불러오기</button></div>
-        : featuredCafe ? <button className="featured-cafe" onClick={() => onOpenCafe(featuredCafe)}><span className="featured-place-art"><Icon name="pin" size={29} /><small>{featuredCafe.category}</small></span><div><span className="district-label">점주 등록 카페</span><h3>{featuredCafe.name}</h3><p>{featuredCafe.address}</p><span className="featured-link">카페와 원두 정보<Icon name="arrow" size={15} /></span></div></button>
-          : <EmptyState title="아직 공개된 카페가 없어요" body="점주가 카페 정보를 등록하고 승인을 받으면 이곳에 표시돼요." action={onGoExplore} label="주변 카페 찾기" />}
+        : <>
+          {hasLocatedCafe && <HomeLocationPanel location={location} onRetry={onRetryLocation} />}
+          {location.status === "ready" && nearestCafe
+            ? <button className="featured-cafe" onClick={() => onOpenCafe(nearestCafe.cafe)} aria-label={`${nearestCafe.cafe.name}, 약 ${formatCafeDistance(nearestCafe.distanceMeters)} 거리, 카페 상세 보기`}>
+              <span className="featured-place-art"><Icon name="pin" size={29} /><small>{nearestCafe.cafe.category}</small></span>
+              <div>
+                <div className="featured-cafe-meta"><span className="district-label">점주 등록 카페</span><span className="nearby-distance">약 {formatCafeDistance(nearestCafe.distanceMeters)}</span></div>
+                <h3>{nearestCafe.cafe.name}</h3>
+                <p>{nearestCafe.cafe.address}</p>
+                <span className="featured-link">카페 자세히 보기<Icon name="arrow" size={15} /></span>
+              </div>
+            </button>
+            : !hasLocatedCafe && cafes.length > 0
+              ? <EmptyState title="카페 위치 정보가 아직 없어요" body="점주가 위치 정보를 등록하면 내 주변에서 가까운 순서로 보여드려요." action={onGoExplore} label="카페 둘러보기" />
+            : location.status === "ready" && nearestCafe === null && cafes.length > 0
+              ? <EmptyState title="거리 계산이 가능한 카페가 없어요" body="점주가 위치 정보를 등록하면 가까운 카페를 찾을 수 있어요." action={onGoExplore} label="카페 둘러보기" />
+              : locationFailed && hasLocatedCafe
+                ? null
+                : cafes.length === 0
+                  ? <EmptyState title="아직 공개된 점주 등록 카페가 없어요" body="점주가 카페를 등록하고 공개 승인을 받으면 가까운 순서로 보여드릴게요." action={onGoExplore} label="주변 카페 찾기" />
+                  : <NearbyLoadingCard title="가까운 카페를 찾고 있어요" detail="위치 확인이 끝나면 점주가 공개한 카페를 보여드려요." />}
+        </>}
+    <div className="home-intro"><div className="home-copy"><h2>오늘의 한 잔을<br />동네에서 만나보세요</h2><p>카페에서 발견한 취향을 점주가 소개한 원두로 이어가요.</p><button className="button-primary" onClick={onGoExplore}>카페 둘러보기<Icon name="arrow" size={17} /></button></div><div className="home-art"><img src="/images/coffee-brewing.jpg" alt="" /><span>BEANMAP COFFEE NOTE</span></div></div>
     <div className="home-section-head beans-head"><div><h2>카페에서 만난 원두</h2><p>점주가 등록하고 카페와 연결한 원두</p></div><button className="text-action" onClick={onGoBeans}>원두 보기<Icon name="arrow" size={15} /></button></div>
     {state === "success" && featuredBean ? <div className="featured-bean-line"><button className="featured-bean-photo" onClick={() => onOpenBean(featuredBean)} aria-label={featuredBean.name + " 상세 보기"}>{featuredBean.image ? <img src={featuredBean.image} alt="" /> : <Icon name="bean" size={30} />}</button><div><h3><button className="text-link" onClick={() => onOpenBean(featuredBean)}>{featuredBean.name}</button></h3><span className="bean-roaster">{featuredBean.roaster || "로스터리 미등록"}</span><p>{featuredBean.notes || "맛 정보가 아직 등록되지 않았어요."}</p><button className="text-action" onClick={() => onOpenBean(featuredBean)}>원두 자세히 보기<Icon name="arrow" size={15} /></button></div></div>
       : state === "success" && <p className="muted-copy">공개된 원두가 아직 없어요.</p>}
