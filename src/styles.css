@@ -58,18 +58,9 @@ input::placeholder { color: #756c64; opacity: 1; }
 .app-shell { min-height: 100vh; padding-bottom: calc(78px + env(safe-area-inset-bottom)); }
 .topbar { position: sticky; top: 0; z-index: 30; height: 64px; border-bottom: 1px solid rgba(90, 71, 55, .12); background: rgba(248, 246, 242, .96); backdrop-filter: blur(16px); }
 .topbar-inner { width: min(100%, 1260px); height: 100%; margin: 0 auto; padding: 0 22px; display: flex; align-items: center; justify-content: space-between; position: relative; }
-.brand-button, .cart-top-button, .region-button, .icon-button, .text-link, .bean-link-copy, .bean-thumb, .bean-open, .cafe-image-button, .map-pin, .map-preview-button, .featured-cafe, .featured-bean-photo, .text-action, .back-button, .linked-bean-card, .linked-cafe-card, .saved-row, .map-list-row { appearance: none; border: 0; background: none; padding: 0; }
+.brand-button, .cart-top-button, .icon-button, .text-link, .bean-link-copy, .bean-thumb, .bean-open, .cafe-image-button, .map-pin, .map-preview-button, .featured-cafe, .featured-bean-photo, .text-action, .back-button, .linked-bean-card, .linked-cafe-card, .saved-row, .map-list-row { appearance: none; border: 0; background: none; padding: 0; }
 .brand-button { display: flex; align-items: center; width: 146px; }
 .brand-button img { width: 138px; height: auto; }
-.topbar-center { position: absolute; left: 50%; transform: translateX(-50%); }
-.region-button { display: flex; align-items: center; gap: 7px; padding: 9px 12px; border-radius: 999px; color: #57483e; font-size: 13px; font-weight: 600; }
-.region-button:hover { background: var(--cream); }
-.region-button svg { color: var(--forest); }
-.region-caret { width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg) translateY(-2px); margin-left: 2px; }
-.region-menu { position: absolute; z-index: 40; top: 45px; left: 50%; transform: translateX(-50%); width: 245px; padding: 7px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); box-shadow: var(--shadow); }
-.region-menu button { width: 100%; border: 0; border-radius: 9px; background: transparent; text-align: left; padding: 11px 12px; display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
-.region-menu button:hover, .region-menu button.current { background: var(--cream); }
-.region-menu button span { color: var(--muted); font-size: 11px; }
 .cart-top-button { position: relative; display: grid; place-items: center; width: 44px; height: 44px; color: var(--espresso); border-radius: 50%; }
 .cart-top-button:hover { background: var(--cream); }
 .cart-count { position: absolute; top: 3px; right: 1px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 10px; color: white; background: var(--forest); font-size: 10px; line-height: 17px; text-align: center; font-weight: 700; }
@@ -378,10 +369,6 @@ input::placeholder { color: #756c64; opacity: 1; }
   .topbar { height: 57px; }
   .topbar-inner { padding: 0 16px; }
   .brand-button { width: 118px; }.brand-button img { width: 112px; }
-  .topbar-center { left: 50%; }
-  .region-button { gap: 4px; padding: 7px 5px; font-size: 11px; }
-  .region-button svg { width: 15px; }
-  .region-caret { width: 6px; height: 6px; }
   .cart-top-button { width: 44px; height: 44px; }
   .desktop-frame { display: block; padding: 0 19px; }
   .side-nav { display: none; }
@@ -435,7 +422,6 @@ input::placeholder { color: #756c64; opacity: 1; }
   .topbar { height: 51px; }
   .topbar-inner { padding: 0 12px; }
   .brand-button { width: 96px; }.brand-button img { width: 93px; }
-  .region-button { font-size: 10px; }
   .home-intro { margin-top: 13px; padding: 17px 14px; }
   .home-copy h1, .home-copy h2 { font-size: 28px; }
   .home-copy > p { font-size: 12px; }
@@ -525,3 +511,8 @@ input::placeholder { color: #756c64; opacity: 1; }
   .my-account-card { align-items: flex-start; flex-wrap: wrap; }
   .my-account-logout { margin-left: 48px; }
 }
+
+.discovery-location { align-items: center; }
+.discovery-location > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.discovery-location-button { display: inline-flex; gap: 5px; align-items: center; flex: none; min-height: 44px; }
+.kakao-current-location { display: block; width: 15px; height: 15px; border: 2px solid white; border-radius: 100%; background: #1768c4; box-shadow: 0 0 0 4px rgba(23, 104, 196, .24); pointer-events: none; }

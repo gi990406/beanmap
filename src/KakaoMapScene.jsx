@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { getRegionCenter, kakaoMapKey, loadKakaoMaps } from "./kakaoMaps.js";
+import { kakaoMapKey, loadKakaoMaps } from "./kakaoMaps.js";
+import { DEFAULT_CAFE_MAP_CENTER } from "./cafeDiscovery.js";
 
 function Icon({ name, size = 20 }) {
   const shared = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true };
@@ -11,12 +12,13 @@ function Icon({ name, size = 20 }) {
   return <svg {...shared}>{paths[name]}</svg>;
 }
 
-export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = false, region, onSearchHere }) {
+export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = false, center, userPosition, viewportRevision, onSearchHere }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const overlaysRef = useRef([]);
   const onSelectRef = useRef(onSelect);
-  const renderedCafesRef = useRef(null);
+  const viewportRef = useRef(null);
+  const initialCenterRef = useRef(center || DEFAULT_CAFE_MAP_CENTER);
   const [mapsApi, setMapsApi] = useState(null);
   const [mapInstance, setMapInstance] = useState(null);
   const [status, setStatus] = useState(kakaoMapKey ? "loading" : "unconfigured");
@@ -46,7 +48,7 @@ export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = 
     if (!mapsApi || !containerRef.current) return undefined;
 
     try {
-      const { latitude, longitude } = getRegionCenter(region);
+      const { latitude, longitude } = initialCenterRef.current;
       const map = new mapsApi.maps.Map(containerRef.current, {
         center: new mapsApi.maps.LatLng(latitude, longitude),
         level: 5,
@@ -73,23 +75,32 @@ export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = 
   }, [mapsApi]);
 
   useEffect(() => {
-    if (!mapsApi || !mapInstance) return;
-    const { latitude, longitude } = getRegionCenter(region);
-    mapInstance.setCenter(new mapsApi.maps.LatLng(latitude, longitude));
-    mapInstance.setLevel(5);
-  }, [region, mapsApi, mapInstance]);
+    if (!mapsApi || !mapInstance || !userPosition) return undefined;
+    const dot = document.createElement("span");
+    dot.className = "kakao-current-location";
+    dot.title = "내 위치";
+    dot.setAttribute("role", "img");
+    dot.setAttribute("aria-label", "내 위치");
+    const overlay = new mapsApi.maps.CustomOverlay({
+      content: dot,
+      position: new mapsApi.maps.LatLng(userPosition.latitude, userPosition.longitude),
+      xAnchor: 0.5,
+      yAnchor: 0.5,
+      zIndex: 30,
+    });
+    overlay.setMap(mapInstance);
+    return () => overlay.setMap(null);
+  }, [mapsApi, mapInstance, userPosition]);
 
   useEffect(() => {
     if (!mapsApi || !mapInstance) return undefined;
 
-    const shouldFitResults = renderedCafesRef.current !== cafes;
-    renderedCafesRef.current = cafes;
     overlaysRef.current.forEach((overlay) => overlay.setMap(null));
     overlaysRef.current = [];
     const bounds = new mapsApi.maps.LatLngBounds();
 
-    cafes.forEach((cafe) => {
-      if (!Number.isFinite(cafe.latitude) || !Number.isFinite(cafe.longitude)) return;
+    const located = cafes.filter((cafe) => Number.isFinite(cafe.latitude) && Number.isFinite(cafe.longitude));
+    located.forEach((cafe) => {
       const position = new mapsApi.maps.LatLng(cafe.latitude, cafe.longitude);
       bounds.extend(position);
 
@@ -113,19 +124,27 @@ export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = 
       overlaysRef.current.push(overlay);
     });
 
-    if (!shouldFitResults) return undefined;
-    if (cafes.length > 1 && !bounds.isEmpty()) {
-      mapInstance.setBounds(bounds, 48, 48, 48, 48);
-    } else if (cafes.length === 1) {
-      mapInstance.setCenter(new mapsApi.maps.LatLng(cafes[0].latitude, cafes[0].longitude));
-      mapInstance.setLevel(4);
+    const viewportKey = center
+      ? `center:${center.latitude},${center.longitude},${viewportRevision}`
+      : `results:${located.map((cafe) => cafe.id).join(",")}`;
+    if (viewportRef.current?.map !== mapInstance || viewportRef.current?.key !== viewportKey) {
+      viewportRef.current = { map: mapInstance, key: viewportKey };
+      if (center) {
+        mapInstance.setCenter(new mapsApi.maps.LatLng(center.latitude, center.longitude));
+        mapInstance.setLevel(5);
+      } else if (located.length > 1 && !bounds.isEmpty()) {
+        mapInstance.setBounds(bounds, 48, 48, 48, 48);
+      } else if (located.length === 1) {
+        mapInstance.setCenter(new mapsApi.maps.LatLng(located[0].latitude, located[0].longitude));
+        mapInstance.setLevel(4);
+      }
     }
 
     return () => {
       overlaysRef.current.forEach((overlay) => overlay.setMap(null));
       overlaysRef.current = [];
     };
-  }, [cafes, selectedId, mapsApi, mapInstance]);
+  }, [cafes, selectedId, mapsApi, mapInstance, center?.latitude, center?.longitude, viewportRevision]);
 
   return <div className={`map-scene${expanded ? " expanded" : ""}`} role="region" aria-label="주변 카페 지도">
     <div ref={containerRef} className="map-canvas" aria-hidden={status !== "ready"} />
@@ -136,8 +155,8 @@ export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = 
       {status === "error" ? <><strong>지도를 불러오지 못했어요</strong><span>JavaScript 키와 등록된 도메인, 네트워크 연결을 확인해 주세요.</span><button type="button" className="button-secondary" onClick={() => setRetryCount((count) => count + 1)}>다시 불러오기</button></> : null}
     </div>}
     {expanded && status === "ready" && <button type="button" className="map-search-here" onClick={() => {
-      const center = mapRef.current?.getCenter();
-      if (center) onSearchHere?.({ latitude: center.getLat(), longitude: center.getLng() });
+      const mapCenter = mapRef.current?.getCenter();
+      if (mapCenter) onSearchHere?.({ latitude: mapCenter.getLat(), longitude: mapCenter.getLng() });
     }}><Icon name="search" size={15} />현재 지도에서 검색</button>}
   </div>;
 }

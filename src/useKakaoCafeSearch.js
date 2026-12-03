@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { isFranchiseCafe, kakaoMapKey, loadKakaoMaps, normalizeKakaoPlace } from "./kakaoMaps.js";
+import { CAFE_SEARCH_RADIUS } from "./cafeDiscovery.js";
 import { apiRequest } from "./api.js";
 
 const initialState = { status: "idle", results: [], error: "", profileError: "", loadMore: null };
 
-export function useKakaoCafeSearch({ region, query, filter, center }) {
+export function useKakaoCafeSearch({ enabled, keyword, center }) {
   const [state, setState] = useState(initialState);
+  const requestKey = JSON.stringify([enabled, keyword, center?.latitude, center?.longitude]);
+  const [resultKey, setResultKey] = useState(null);
   const [retryCount, setRetryCount] = useState(0);
   const generationRef = useRef(0);
   const appendNextPageRef = useRef(false);
@@ -13,9 +16,15 @@ export function useKakaoCafeSearch({ region, query, filter, center }) {
 
   useEffect(() => {
     const generation = ++generationRef.current;
+    setResultKey(requestKey);
     let cancelled = false;
     appendNextPageRef.current = false;
     resultsRef.current = [];
+
+    if (!enabled) {
+      setState(initialState);
+      return undefined;
+    }
 
     if (!kakaoMapKey) {
       setState({ ...initialState, status: "unconfigured" });
@@ -29,17 +38,11 @@ export function useKakaoCafeSearch({ region, query, filter, center }) {
         if (cancelled || generation !== generationRef.current) return;
 
         const places = new kakao.maps.services.Places();
-        const text = query.trim();
-        const refinement = filter !== "전체" ? filter : "";
-        const hasExplicitArea = /서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주|성수|전포|동명|연남|망원|홍대|강남|해운대|판교|을지로|익선동/.test(text);
-        const keyword = center
-          ? [text, refinement].filter(Boolean).join(" ") || "카페"
-          : [hasExplicitArea ? "" : region.replace(" · ", " "), text, refinement || (text ? "" : "카페")].filter(Boolean).join(" ");
         const options = { category_group_code: "CE7", size: 15 };
 
         if (center) {
           options.location = new kakao.maps.LatLng(center.latitude, center.longitude);
-          options.radius = 5000;
+          options.radius = CAFE_SEARCH_RADIUS;
           options.sort = kakao.maps.services.SortBy.DISTANCE;
         }
 
@@ -126,7 +129,7 @@ export function useKakaoCafeSearch({ region, query, filter, center }) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [region, query, filter, center?.latitude, center?.longitude, retryCount]);
+  }, [enabled, keyword, center?.latitude, center?.longitude, requestKey, retryCount]);
 
   function loadMore() {
     if (!state.loadMore || state.status === "loading") return;
@@ -136,9 +139,9 @@ export function useKakaoCafeSearch({ region, query, filter, center }) {
   }
 
   return {
-    ...state,
+    ...(requestKey === resultKey ? state : { ...initialState, status: enabled ? "loading" : "idle" }),
     configured: Boolean(kakaoMapKey),
-    hasMore: Boolean(state.loadMore),
+    hasMore: requestKey === resultKey && Boolean(state.loadMore),
     retry: () => setRetryCount((count) => count + 1),
     loadMore,
   };

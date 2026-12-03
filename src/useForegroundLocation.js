@@ -10,7 +10,7 @@ function locationErrorMessage(error) {
   return "기기의 위치를 확인하지 못했어요. 위치 서비스를 확인해 주세요.";
 }
 
-export function useForegroundLocation(enabled) {
+export function useForegroundLocation(enabled, once = false) {
   const [state, setState] = useState(initialState);
   const [attempt, setAttempt] = useState(0);
 
@@ -32,6 +32,7 @@ export function useForegroundLocation(enabled) {
 
     let disposed = false;
     let watchId = null;
+    let acquired = false;
 
     function stopWatching() {
       if (watchId !== null) navigator.geolocation.clearWatch(watchId);
@@ -39,7 +40,7 @@ export function useForegroundLocation(enabled) {
     }
 
     function startWatching() {
-      if (disposed || watchId !== null || document.visibilityState === "hidden") return;
+      if (disposed || (once && acquired) || watchId !== null || document.visibilityState === "hidden") return;
       setState((current) => ({ status: "requesting", position: current.position, error: "" }));
       try {
         watchId = navigator.geolocation.watchPosition(({ coords }) => {
@@ -56,7 +57,9 @@ export function useForegroundLocation(enabled) {
             stopWatching();
             return;
           }
+          acquired = true;
           setState({ status: "ready", position, error: "" });
+          if (once) stopWatching();
         }, (error) => {
           if (disposed) return;
           stopWatching();
@@ -71,7 +74,7 @@ export function useForegroundLocation(enabled) {
     function handleVisibilityChange() {
       if (document.visibilityState === "hidden") {
         stopWatching();
-        setState({ status: "paused", position: null, error: "" });
+        if (!once || !acquired) setState({ status: "paused", position: null, error: "" });
       } else {
         startWatching();
       }
@@ -86,7 +89,7 @@ export function useForegroundLocation(enabled) {
       stopWatching();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [enabled, attempt]);
+  }, [enabled, once, attempt]);
 
   return {
     ...state,
