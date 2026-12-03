@@ -47,7 +47,7 @@ function normalizeCafeLocations(cafes) {
   return [...unique.values()].slice(0, 50);
 }
 
-export function useCrowdPresence(cafes) {
+export function useCrowdPresence(cafes, active = true) {
   const locations = useMemo(() => normalizeCafeLocations(cafes), [cafes]);
   const locationsRef = useRef(locations);
   locationsRef.current = locations;
@@ -57,7 +57,7 @@ export function useCrowdPresence(cafes) {
   const visitorIdRef = useRef("");
 
   useEffect(() => {
-    if (!enabled) {
+    if (!enabled || !active) {
       setStatus("off");
       setError("");
       return undefined;
@@ -199,7 +199,7 @@ export function useCrowdPresence(cafes) {
       visitorIdRef.current = "";
       try { window.sessionStorage.removeItem(presenceIdKey); } catch { /* Session storage is optional. */ }
     };
-  }, [enabled]);
+  }, [enabled, active]);
 
   function enable() {
     setError("");
@@ -213,5 +213,5 @@ export function useCrowdPresence(cafes) {
     setError("");
   }
 
-  return { enabled, status, error, enable, disable };
+  return { enabled: enabled && active, status: active ? status : "off", error: active ? error : "", enable, disable };
 }
