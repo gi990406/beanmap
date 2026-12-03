@@ -212,7 +212,6 @@ function CrowdReportControl({ cafe, onReport, onRequireLogin, compact = false })
       if (user?.role !== "customer") {
         setAccessState("login");
         setLoginRequired(true);
-        setMessage("로그인한 일반 회원만 혼잡도를 제보할 수 있어요.");
         return;
       }
       setAccessState("ready");
@@ -242,7 +241,6 @@ function CrowdReportControl({ cafe, onReport, onRequireLogin, compact = false })
       if (error.message === "먼저 로그인해 주세요.") {
         setAccessState("login");
         setLoginRequired(true);
-        setMessage("로그인한 일반 회원만 혼잡도를 제보할 수 있어요.");
       } else {
         setMessage(error.message || "제보를 저장하지 못했어요.");
       }
@@ -259,7 +257,10 @@ function CrowdReportControl({ cafe, onReport, onRequireLogin, compact = false })
       {open ? "닫기" : "혼잡도 제보"}
     </button>
     {open && <div className="crowd-report-options" role="group" aria-label={`${cafe.name} 현재 혼잡도`} aria-busy={busy || accessState === "checking" || locationState === "checking"}>
-      <span role="status" aria-live="polite">{loginRequired ? "일반 회원으로 로그인하면 제보할 수 있어요" : accessState === "checking" ? "회원 상태를 확인하고 있어요…" : accessState === "error" ? "회원 확인을 다시 시도해 주세요" : locationState === "verified" ? "현재 카페 현장으로 확인됐어요" : locationState === "checking" ? "카페 현장인지 확인하고 있어요…" : "현재 위치를 확인하면 제보할 수 있어요"}</span>
+      <span role="status" aria-live="polite">{loginRequired ? "로그인한 일반 회원만 혼잡도를 제보할 수 있어요." : accessState === "checking" ? "회원 상태를 확인하고 있어요…" : accessState === "error" ? "회원 확인을 다시 시도해 주세요" : locationState === "verified" ? "현재 카페 현장으로 확인됐어요" : locationState === "checking" ? "카페 현장인지 확인하고 있어요…" : "현재 위치를 확인하면 제보할 수 있어요"}</span>
+      {loginRequired && <button type="button" className="crowd-login-cta" onClick={onRequireLogin}>
+        <Icon name="user" size={18} /><span>계정 확인하기</span><Icon name="arrow" size={17} />
+      </button>}
       {accessState === "ready" && locationState === "verified"
         ? <div>{options.map(([level, label]) => <button type="button" key={level} onClick={() => submit(level)} disabled={busy}>{busy ? "전송 중…" : label}</button>)}</div>
         : accessState === "ready" && <button type="button" className="crowd-location-check" onClick={() => void checkLocation()} disabled={locationState === "checking"}>{locationState === "checking" ? "위치 확인 중…" : locationState === "error" ? "현재 위치 다시 확인" : "현재 위치 확인"}</button>}
@@ -267,7 +268,6 @@ function CrowdReportControl({ cafe, onReport, onRequireLogin, compact = false })
       <small>카페 100m 이내, 위치 정확도 50m 이내에서만 제보할 수 있어요. 좌표는 현장 확인에만 사용하고 저장하지 않아요.</small>
     </div>}
     {message && <p className="crowd-report-message" role="status">{message}</p>}
-    {loginRequired && <button type="button" className="crowd-login-link" onClick={onRequireLogin}>계정 확인하기</button>}
   </div>;
 }
 
