@@ -45,7 +45,6 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env.production}
       COOKIE_SECURE: "true"
       TRUST_PROXY: "true"
-      TRUST_PROXY: "true"
     volumes:
       - mysql_data:/mysql-data:ro
     expose:
