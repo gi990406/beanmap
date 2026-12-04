@@ -32,7 +32,7 @@ export function mergeCafeResults(catalog, places, { query, filter, center }) {
     .map((term) => term.replace(/[^\p{L}\p{N}]+/gu, "")).filter(Boolean);
   const refinement = filter === "전체" ? "" : filter.toLowerCase();
   const matching = catalog.flatMap((cafe) => {
-    const searchText = [cafe.name, cafe.address, cafe.roadAddress, cafe.description, cafe.category, ...(cafe.tags || [])].join(" ").toLowerCase();
+    const searchText = [cafe.name, cafe.address, cafe.roadAddress, cafe.description, cafe.category, ...(cafe.tags || []), ...(cafe.atmosphereTags || [])].join(" ").toLowerCase();
     const words = searchText.replace(/[^\p{L}\p{N}]+/gu, "");
     if (terms.some((term) => !words.includes(term)) || (refinement && !searchText.includes(refinement))) return [];
     const coordinates = cafeCoordinates(cafe);

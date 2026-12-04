@@ -12,6 +12,67 @@ function Icon({ name, size = 20 }) {
   return <svg {...shared}>{paths[name]}</svg>;
 }
 
+function clusterNearbyCafes(cafes, mapsApi, mapInstance) {
+  const projection = mapInstance.getProjection();
+  const maxDistance = 170;
+  const maxDistanceSquared = maxDistance * maxDistance;
+  const groups = [];
+
+  for (const cafe of cafes) {
+    if (!Number.isFinite(cafe.latitude) || !Number.isFinite(cafe.longitude)) continue;
+    const position = new mapsApi.maps.LatLng(cafe.latitude, cafe.longitude);
+    const point = projection.containerPointFromCoords(position);
+    if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) continue;
+    const marker = { cafe, position, point };
+    const nearbyGroup = groups.find((group) => group.some((item) => (
+      (item.point.x - point.x) ** 2 + (item.point.y - point.y) ** 2 <= maxDistanceSquared
+    )));
+    if (nearbyGroup) nearbyGroup.push(marker);
+    else groups.push([marker]);
+  }
+
+  return groups;
+}
+
+function makeCafeClusterContent(group, selectedId, onSelect) {
+  const root = document.createElement("div");
+  root.className = "kakao-place-cluster";
+
+  const list = document.createElement("div");
+  list.className = "kakao-place-cluster-list";
+  list.hidden = true;
+
+  const heading = document.createElement("div");
+  heading.className = "kakao-place-cluster-heading";
+  heading.textContent = `가까운 카페 ${group.length}곳`;
+  list.appendChild(heading);
+
+  for (const { cafe } of group) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "kakao-place-cluster-item" + (selectedId === cafe.id ? " active" : "");
+    item.textContent = cafe.name;
+    item.setAttribute("aria-label", `${cafe.name} 선택`);
+    item.addEventListener("click", () => onSelect?.(cafe));
+    list.appendChild(item);
+  }
+
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "kakao-place-cluster-toggle" + (group.some(({ cafe }) => cafe.id === selectedId) ? " active" : "");
+  toggle.textContent = `${group.length}곳`;
+  toggle.setAttribute("aria-label", `가까운 카페 ${group.length}곳 보기`);
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.addEventListener("click", () => {
+    const expanded = toggle.getAttribute("aria-expanded") === "true";
+    toggle.setAttribute("aria-expanded", String(!expanded));
+    list.hidden = expanded;
+  });
+
+  root.append(list, toggle);
+  return root;
+}
+
 export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = false, center, userPosition, viewportRevision, onSearchHere, onMyLocation, locating = false, onOpenMap }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
@@ -21,6 +82,7 @@ export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = 
   const initialCenterRef = useRef(center || DEFAULT_CAFE_MAP_CENTER);
   const [mapsApi, setMapsApi] = useState(null);
   const [mapInstance, setMapInstance] = useState(null);
+  const [mapViewRevision, setMapViewRevision] = useState(0);
   const [status, setStatus] = useState(kakaoMapKey ? "loading" : "unconfigured");
   const [retryCount, setRetryCount] = useState(0);
 
@@ -75,6 +137,13 @@ export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = 
   }, [mapsApi]);
 
   useEffect(() => {
+    if (!mapsApi || !mapInstance) return undefined;
+    const handleIdle = () => setMapViewRevision((revision) => revision + 1);
+    mapsApi.maps.event.addListener(mapInstance, "idle", handleIdle);
+    return () => mapsApi.maps.event.removeListener(mapInstance, "idle", handleIdle);
+  }, [mapsApi, mapInstance]);
+
+  useEffect(() => {
     if (!mapsApi || !mapInstance || !userPosition) return undefined;
     const dot = document.createElement("span");
     dot.className = "kakao-current-location";
@@ -97,27 +166,31 @@ export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = 
 
     overlaysRef.current.forEach((overlay) => overlay.setMap(null));
     overlaysRef.current = [];
+    const groups = clusterNearbyCafes(cafes, mapsApi, mapInstance);
     const bounds = new mapsApi.maps.LatLngBounds();
-
     const located = cafes.filter((cafe) => Number.isFinite(cafe.latitude) && Number.isFinite(cafe.longitude));
-    located.forEach((cafe) => {
-      const position = new mapsApi.maps.LatLng(cafe.latitude, cafe.longitude);
-      bounds.extend(position);
+    located.forEach((cafe) => bounds.extend(new mapsApi.maps.LatLng(cafe.latitude, cafe.longitude)));
 
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "kakao-place-pin" + (selectedId === cafe.id ? " active" : "");
-      button.textContent = cafe.name;
-      button.setAttribute("aria-label", `${cafe.name} 선택`);
-      button.setAttribute("aria-pressed", String(selectedId === cafe.id));
-      button.addEventListener("click", () => onSelectRef.current(cafe));
-
+    groups.forEach((group) => {
+      const cafe = group[0].cafe;
+      const position = group[0].position;
+      const content = group.length > 1
+        ? makeCafeClusterContent(group, selectedId, (place) => onSelectRef.current?.(place))
+        : document.createElement("button");
+      if (group.length === 1) {
+        content.type = "button";
+        content.className = "kakao-place-pin" + (selectedId === cafe.id ? " active" : "");
+        content.textContent = cafe.name;
+        content.setAttribute("aria-label", `${cafe.name} 선택`);
+        content.setAttribute("aria-pressed", String(selectedId === cafe.id));
+        content.addEventListener("click", () => onSelectRef.current?.(cafe));
+      }
       const overlay = new mapsApi.maps.CustomOverlay({
-        content: button,
+        content,
         position,
         xAnchor: 0.5,
         yAnchor: 1.15,
-        zIndex: selectedId === cafe.id ? 20 : 10,
+        zIndex: group.some(({ cafe: item }) => item.id === selectedId) ? 20 : 10,
         clickable: true,
       });
       overlay.setMap(mapInstance);
@@ -144,7 +217,7 @@ export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = 
       overlaysRef.current.forEach((overlay) => overlay.setMap(null));
       overlaysRef.current = [];
     };
-  }, [cafes, selectedId, mapsApi, mapInstance, center?.latitude, center?.longitude, viewportRevision]);
+  }, [cafes, selectedId, mapsApi, mapInstance, center?.latitude, center?.longitude, viewportRevision, mapViewRevision]);
 
   return <div className={`map-scene${expanded ? " expanded" : ""}`} role="region" aria-label="주변 카페 지도">
     <div ref={containerRef} className="map-canvas" aria-hidden={status !== "ready"} />
