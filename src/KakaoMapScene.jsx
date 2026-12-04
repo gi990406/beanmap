@@ -73,7 +73,7 @@ function makeCafeClusterContent(group, selectedId, onSelect) {
   return root;
 }
 
-export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = false, center, userPosition, viewportRevision, onSearchHere, onMyLocation, locating = false, onOpenMap }) {
+export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = false, center, userPosition, viewportRevision, onSearchHere, searchHereLabel = "현재 지도에서 검색", onMyLocation, locating = false, onOpenMap }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const overlaysRef = useRef([]);
@@ -228,10 +228,10 @@ export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = 
       {status === "error" ? <><strong>지도를 불러오지 못했어요</strong><span>카페 목록에서 정보를 확인하거나 다시 시도해 주세요.</span><button type="button" className="button-secondary" onClick={() => setRetryCount((count) => count + 1)}>지도 다시 불러오기</button></> : null}
     </div>}
     <div className="map-controls">
-      {expanded && status === "ready" && onSearchHere && <button type="button" className="map-control-button map-search-here" onClick={() => {
+      {status === "ready" && onSearchHere && <button type="button" className="map-control-button map-search-here" onClick={() => {
         const mapCenter = mapRef.current?.getCenter();
         if (mapCenter) onSearchHere({ latitude: mapCenter.getLat(), longitude: mapCenter.getLng() });
-      }}><Icon name="search" size={15} />현재 지도에서 검색</button>}
+      }}><Icon name="search" size={15} />{searchHereLabel}</button>}
       {onMyLocation && <button type="button" className="map-control-button map-location-button" onClick={onMyLocation} disabled={locating} aria-label={locating ? "현재 위치를 확인하고 있어요" : "내 위치로 이동"}><Icon name="pin" size={16} />내 위치</button>}
       {!expanded && onOpenMap && <button type="button" className="map-control-button map-preview-button" onClick={onOpenMap}><Icon name="map" size={15} />지도 보기<Icon name="arrow" size={15} /></button>}
     </div>

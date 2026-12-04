@@ -123,6 +123,7 @@ input::placeholder { color: #756c64; opacity: 1; }
 .kakao-place-cluster-item { min-height: 36px; padding: 6px 8px; border: 0; border-radius: 6px; color: var(--espresso); background: transparent; font: inherit; font-size: 11px; font-weight: 600; text-align: left; cursor: pointer; }
 .kakao-place-cluster-item:hover, .kakao-place-cluster-item.active { color: #fff; background: var(--forest); }
 .map-controls { position: absolute; z-index: 3; top: 12px; right: 12px; display: flex; align-items: center; justify-content: flex-end; gap: 7px; }
+.map-preview-wrap .map-controls { flex-wrap: wrap; max-width: calc(100% - 16px); }
 .map-controls .map-control-button { min-height: 42px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 11px; border: 1px solid #e1dbd0; border-radius: 9px; background: rgba(255, 254, 250, .97); color: var(--espresso); box-shadow: 0 2px 6px rgba(53, 39, 31, .1); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .map-controls .map-control-button svg { color: var(--forest); }
 .map-controls .map-control-button:disabled { opacity: .65; }
