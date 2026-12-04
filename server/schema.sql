@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS cafes (
   intro TEXT NOT NULL,
   opening_hours JSON NULL,
   tags JSON NULL,
+  atmosphere_tags JSON NULL,
   status ENUM('pending', 'published', 'hidden') NOT NULL DEFAULT 'pending',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -121,6 +122,7 @@ CREATE TABLE IF NOT EXISTS cafe_profile_changes (
   intro TEXT NOT NULL,
   opening_hours JSON NULL,
   tags JSON NULL,
+  atmosphere_tags JSON NULL,
   status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
   review_note VARCHAR(500) NOT NULL DEFAULT '',
   reviewed_by BIGINT UNSIGNED NULL,
@@ -135,16 +137,41 @@ CREATE TABLE IF NOT EXISTS cafe_profile_changes (
   CONSTRAINT cafe_profile_changes_reviewer_fk FOREIGN KEY (reviewed_by) REFERENCES users (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+CREATE TABLE IF NOT EXISTS cafe_images (
+  cafe_id BIGINT UNSIGNED NOT NULL,
+  image_position TINYINT UNSIGNED NOT NULL,
+  image_mime_type VARCHAR(100) NOT NULL,
+  image_content MEDIUMBLOB NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (cafe_id, image_position),
+  CONSTRAINT cafe_images_cafe_fk FOREIGN KEY (cafe_id) REFERENCES cafes (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS cafe_profile_change_images (
+  profile_change_id BIGINT UNSIGNED NOT NULL,
+  image_position TINYINT UNSIGNED NOT NULL,
+  image_mime_type VARCHAR(100) NOT NULL,
+  image_content MEDIUMBLOB NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (profile_change_id, image_position),
+  CONSTRAINT cafe_profile_change_images_change_fk FOREIGN KEY (profile_change_id) REFERENCES cafe_profile_changes (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 CREATE TABLE IF NOT EXISTS beans (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   owner_user_id BIGINT UNSIGNED NOT NULL,
   name VARCHAR(180) NOT NULL,
+  product_type ENUM('beans', 'cold_brew') NOT NULL DEFAULT 'beans',
   roaster VARCHAR(180) NOT NULL DEFAULT '',
+  description TEXT NOT NULL,
+  aroma VARCHAR(500) NOT NULL DEFAULT '',
+  flavor VARCHAR(500) NOT NULL DEFAULT '',
   notes TEXT NOT NULL,
   origin VARCHAR(180) NOT NULL DEFAULT '',
   process VARCHAR(120) NOT NULL DEFAULT '',
   roast_profile VARCHAR(120) NOT NULL DEFAULT '',
   weight_grams INT UNSIGNED NULL,
+  volume_ml INT UNSIGNED NULL,
   price_krw INT UNSIGNED NULL,
   image_url VARCHAR(1000) NOT NULL DEFAULT '',
   status ENUM('draft', 'published', 'archived') NOT NULL DEFAULT 'draft',
@@ -167,6 +194,42 @@ CREATE TABLE IF NOT EXISTS cafe_beans (
   KEY cafe_beans_bean_status (bean_id, status),
   CONSTRAINT cafe_beans_cafe_fk FOREIGN KEY (cafe_id) REFERENCES cafes (id) ON DELETE CASCADE,
   CONSTRAINT cafe_beans_bean_fk FOREIGN KEY (bean_id) REFERENCES beans (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS cafe_reservations (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  customer_user_id BIGINT UNSIGNED NOT NULL,
+  cafe_id BIGINT UNSIGNED NOT NULL,
+  pickup_at DATETIME NOT NULL,
+  customer_note VARCHAR(1000) NOT NULL DEFAULT '',
+  owner_note VARCHAR(1000) NOT NULL DEFAULT '',
+  total_krw INT UNSIGNED NOT NULL,
+  status ENUM('requested', 'accepted', 'declined', 'ready', 'completed', 'cancelled') NOT NULL DEFAULT 'requested',
+  payment_status ENUM('not_configured', 'pending', 'paid', 'failed', 'refunded') NOT NULL DEFAULT 'not_configured',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY cafe_reservations_customer_created (customer_user_id, created_at),
+  KEY cafe_reservations_cafe_status (cafe_id, status, pickup_at),
+  CONSTRAINT cafe_reservations_customer_fk FOREIGN KEY (customer_user_id) REFERENCES users (id) ON DELETE RESTRICT,
+  CONSTRAINT cafe_reservations_cafe_fk FOREIGN KEY (cafe_id) REFERENCES cafes (id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS cafe_reservation_items (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  reservation_id BIGINT UNSIGNED NOT NULL,
+  product_id BIGINT UNSIGNED NULL,
+  product_type ENUM('beans', 'cold_brew') NOT NULL,
+  product_name VARCHAR(180) NOT NULL,
+  package_amount INT UNSIGNED NULL,
+  package_unit ENUM('g', 'ml') NULL,
+  quantity SMALLINT UNSIGNED NOT NULL,
+  unit_price_krw INT UNSIGNED NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY cafe_reservation_items_product (product_id),
+  CONSTRAINT cafe_reservation_items_reservation_fk FOREIGN KEY (reservation_id) REFERENCES cafe_reservations (id) ON DELETE CASCADE,
+  CONSTRAINT cafe_reservation_items_product_fk FOREIGN KEY (product_id) REFERENCES beans (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS payments (

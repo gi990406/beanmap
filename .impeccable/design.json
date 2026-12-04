@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-30T17:04:11Z",
+  "generatedAt": "2026-12-04T12:52:26Z",
   "title": "Design System: BEANMAP",
   "extensions": {
     "colorMeta": {
@@ -8,78 +8,207 @@
         "role": "primary",
         "displayName": "Espresso",
         "canonical": "#35271F",
-        "tonalRamp": ["oklch(15% 0.005 51.1)", "oklch(25% 0.014 51.1)", "oklch(35% 0.023 51.1)", "oklch(45% 0.025 51.1)", "oklch(55% 0.025 51.1)", "oklch(65% 0.025 51.1)", "oklch(78% 0.025 51.1)", "oklch(94% 0.007 51.1)"]
+        "tonalRamp": [
+          "oklch(15% 0.005 51.1)",
+          "oklch(25% 0.014 51.1)",
+          "oklch(35% 0.023 51.1)",
+          "oklch(45% 0.025 51.1)",
+          "oklch(55% 0.025 51.1)",
+          "oklch(65% 0.025 51.1)",
+          "oklch(78% 0.025 51.1)",
+          "oklch(94% 0.007 51.1)"
+        ]
       },
       "roast": {
         "role": "primary",
         "displayName": "Roast",
         "canonical": "#8D674C",
-        "tonalRamp": ["oklch(15% 0.011 56.4)", "oklch(25% 0.034 56.4)", "oklch(35% 0.056 56.4)", "oklch(45% 0.063 56.4)", "oklch(55% 0.063 56.4)", "oklch(65% 0.063 56.4)", "oklch(78% 0.063 56.4)", "oklch(94% 0.017 56.4)"]
+        "tonalRamp": [
+          "oklch(15% 0.011 56.4)",
+          "oklch(25% 0.034 56.4)",
+          "oklch(35% 0.056 56.4)",
+          "oklch(45% 0.063 56.4)",
+          "oklch(55% 0.063 56.4)",
+          "oklch(65% 0.063 56.4)",
+          "oklch(78% 0.063 56.4)",
+          "oklch(94% 0.017 56.4)"
+        ]
       },
       "cream": {
         "role": "neutral",
         "displayName": "Cream",
         "canonical": "#F4EFE6",
-        "tonalRamp": ["oklch(15% 0.002 82.4)", "oklch(25% 0.007 82.4)", "oklch(35% 0.012 82.4)", "oklch(45% 0.013 82.4)", "oklch(55% 0.013 82.4)", "oklch(65% 0.013 82.4)", "oklch(78% 0.013 82.4)", "oklch(94% 0.004 82.4)"]
+        "tonalRamp": [
+          "oklch(15% 0.002 82.4)",
+          "oklch(25% 0.007 82.4)",
+          "oklch(35% 0.012 82.4)",
+          "oklch(45% 0.013 82.4)",
+          "oklch(55% 0.013 82.4)",
+          "oklch(65% 0.013 82.4)",
+          "oklch(78% 0.013 82.4)",
+          "oklch(94% 0.004 82.4)"
+        ]
       },
       "forest": {
         "role": "primary",
         "displayName": "Forest",
         "canonical": "#6B8061",
-        "tonalRamp": ["oklch(15% 0.009 135.7)", "oklch(25% 0.028 135.7)", "oklch(35% 0.047 135.7)", "oklch(45% 0.052 135.7)", "oklch(55% 0.052 135.7)", "oklch(65% 0.052 135.7)", "oklch(78% 0.052 135.7)", "oklch(94% 0.015 135.7)"]
+        "tonalRamp": [
+          "oklch(15% 0.009 135.7)",
+          "oklch(25% 0.028 135.7)",
+          "oklch(35% 0.047 135.7)",
+          "oklch(45% 0.052 135.7)",
+          "oklch(55% 0.052 135.7)",
+          "oklch(65% 0.052 135.7)",
+          "oklch(78% 0.052 135.7)",
+          "oklch(94% 0.015 135.7)"
+        ]
       },
       "paper": {
         "role": "neutral",
         "displayName": "Paper",
         "canonical": "#FFFEFA",
-        "tonalRamp": ["oklch(15% 0.001 95.1)", "oklch(25% 0.003 95.1)", "oklch(35% 0.005 95.1)", "oklch(45% 0.005 95.1)", "oklch(55% 0.005 95.1)", "oklch(65% 0.005 95.1)", "oklch(78% 0.005 95.1)", "oklch(94% 0.001 95.1)"]
+        "tonalRamp": [
+          "oklch(15% 0.001 95.1)",
+          "oklch(25% 0.003 95.1)",
+          "oklch(35% 0.005 95.1)",
+          "oklch(45% 0.005 95.1)",
+          "oklch(55% 0.005 95.1)",
+          "oklch(65% 0.005 95.1)",
+          "oklch(78% 0.005 95.1)",
+          "oklch(94% 0.001 95.1)"
+        ]
       },
       "page": {
         "role": "neutral",
         "displayName": "Page",
         "canonical": "#F8F6F2",
-        "tonalRamp": ["oklch(15% 0.001 84.6)", "oklch(25% 0.003 84.6)", "oklch(35% 0.005 84.6)", "oklch(45% 0.006 84.6)", "oklch(55% 0.006 84.6)", "oklch(65% 0.006 84.6)", "oklch(78% 0.006 84.6)", "oklch(94% 0.002 84.6)"]
+        "tonalRamp": [
+          "oklch(15% 0.001 84.6)",
+          "oklch(25% 0.003 84.6)",
+          "oklch(35% 0.005 84.6)",
+          "oklch(45% 0.006 84.6)",
+          "oklch(55% 0.006 84.6)",
+          "oklch(65% 0.006 84.6)",
+          "oklch(78% 0.006 84.6)",
+          "oklch(94% 0.002 84.6)"
+        ]
       },
       "muted": {
         "role": "neutral",
         "displayName": "Muted",
         "canonical": "#74685F",
-        "tonalRamp": ["oklch(15% 0.004 59.2)", "oklch(25% 0.011 59.2)", "oklch(35% 0.018 59.2)", "oklch(45% 0.021 59.2)", "oklch(55% 0.021 59.2)", "oklch(65% 0.021 59.2)", "oklch(78% 0.021 59.2)", "oklch(94% 0.006 59.2)"]
+        "tonalRamp": [
+          "oklch(15% 0.004 59.2)",
+          "oklch(25% 0.011 59.2)",
+          "oklch(35% 0.018 59.2)",
+          "oklch(45% 0.021 59.2)",
+          "oklch(55% 0.021 59.2)",
+          "oklch(65% 0.021 59.2)",
+          "oklch(78% 0.021 59.2)",
+          "oklch(94% 0.006 59.2)"
+        ]
       },
       "line": {
         "role": "neutral",
         "displayName": "Warm Line",
         "canonical": "#E6DFD5",
-        "tonalRamp": ["oklch(15% 0.003 77.1)", "oklch(25% 0.008 77.1)", "oklch(35% 0.014 77.1)", "oklch(45% 0.015 77.1)", "oklch(55% 0.015 77.1)", "oklch(65% 0.015 77.1)", "oklch(78% 0.015 77.1)", "oklch(94% 0.004 77.1)"]
+        "tonalRamp": [
+          "oklch(15% 0.003 77.1)",
+          "oklch(25% 0.008 77.1)",
+          "oklch(35% 0.014 77.1)",
+          "oklch(45% 0.015 77.1)",
+          "oklch(55% 0.015 77.1)",
+          "oklch(65% 0.015 77.1)",
+          "oklch(78% 0.015 77.1)",
+          "oklch(94% 0.004 77.1)"
+        ]
       },
       "soft-line": {
         "role": "neutral",
         "displayName": "Soft Line",
         "canonical": "#EEE9E1",
-        "tonalRamp": ["oklch(15% 0.002 79.8)", "oklch(25% 0.006 79.8)", "oklch(35% 0.011 79.8)", "oklch(45% 0.012 79.8)", "oklch(55% 0.012 79.8)", "oklch(65% 0.012 79.8)", "oklch(78% 0.012 79.8)", "oklch(94% 0.003 79.8)"]
+        "tonalRamp": [
+          "oklch(15% 0.002 79.8)",
+          "oklch(25% 0.006 79.8)",
+          "oklch(35% 0.011 79.8)",
+          "oklch(45% 0.012 79.8)",
+          "oklch(55% 0.012 79.8)",
+          "oklch(65% 0.012 79.8)",
+          "oklch(78% 0.012 79.8)",
+          "oklch(94% 0.003 79.8)"
+        ]
       }
     },
     "typographyMeta": {
-      "display": { "displayName": "Cafe Search Display", "purpose": "Primary discovery heading." },
-      "headline": { "displayName": "Page Headline", "purpose": "Page and detail headings." },
-      "title": { "displayName": "Section Title", "purpose": "Section headings and result names." },
-      "body": { "displayName": "Body", "purpose": "Search and supporting copy." },
-      "label": { "displayName": "Metadata Label", "purpose": "District, source, freshness, tags, and navigation captions." }
+      "display": {
+        "displayName": "Cafe Search Display",
+        "purpose": "Primary discovery heading."
+      },
+      "headline": {
+        "displayName": "Page Headline",
+        "purpose": "Page and detail headings."
+      },
+      "title": {
+        "displayName": "Section Title",
+        "purpose": "Section headings and result names."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Search and supporting copy."
+      },
+      "label": {
+        "displayName": "Metadata Label",
+        "purpose": "District, source, freshness, tags, and navigation captions."
+      }
     },
     "shadows": [
-      { "name": "shared-ambient-surface", "value": "0 12px 30px rgba(53, 39, 31, .09)", "purpose": "Region menu." },
-      { "name": "map-pin", "value": "0 3px 9px rgba(47, 38, 29, .25)", "purpose": "Separates map pins from the illustrative map." },
-      { "name": "toast", "value": "0 8px 20px rgba(42, 32, 24, .2)", "purpose": "Temporary feedback above navigation." }
+      {
+        "name": "shared-ambient-surface",
+        "value": "0 12px 30px rgba(53, 39, 31, .09)",
+        "purpose": "Region menu."
+      },
+      {
+        "name": "map-pin",
+        "value": "0 3px 9px rgba(47, 38, 29, .25)",
+        "purpose": "Separates map pins from the illustrative map."
+      },
+      {
+        "name": "toast",
+        "value": "0 8px 20px rgba(42, 32, 24, .2)",
+        "purpose": "Temporary feedback above navigation."
+      }
     ],
     "motion": [
-      { "name": "selected-map-pin", "value": "180ms ease", "purpose": "Pin transform and background when selected." },
-      { "name": "selected-cafe-result", "value": "180ms ease", "purpose": "Cafe row background, border, and padding transition." },
-      { "name": "reduced-motion", "value": "scroll behavior auto", "purpose": "Map-pin selection respects the reduced-motion preference." }
+      {
+        "name": "selected-map-pin",
+        "value": "180ms ease",
+        "purpose": "Pin transform and background when selected."
+      },
+      {
+        "name": "selected-cafe-result",
+        "value": "180ms ease",
+        "purpose": "Cafe row background, border, and padding transition."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "scroll behavior auto",
+        "purpose": "Map-pin selection respects the reduced-motion preference."
+      }
     ],
     "breakpoints": [
-      { "name": "mobile-navigation", "value": "760px" },
-      { "name": "compact-phone", "value": "380px" },
-      { "name": "tablet-layout", "value": "980px" }
+      {
+        "name": "mobile-navigation",
+        "value": "760px"
+      },
+      {
+        "name": "compact-phone",
+        "value": "380px"
+      },
+      {
+        "name": "tablet-layout",
+        "value": "980px"
+      }
     ]
   },
   "components": [
@@ -135,28 +264,43 @@
       "name": "Map Pin",
       "kind": "custom",
       "refersTo": "map-pin",
-      "description": "Brand-colored pin with a forest selected state.",
-      "html": "<button class=\"ds-map-pin\" type=\"button\" aria-pressed=\"true\" aria-label=\"모카가든 선택\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z\"/><circle cx=\"12\" cy=\"10\" r=\"2.5\"/></svg></button>",
-      "css": ".ds-map-pin { width: 31px; height: 31px; display: grid; place-items: center; border: 2px solid #fff; border-radius: 50% 50% 50% 5px; background: var(--forest, #6B8061); color: #fff; box-shadow: 0 3px 9px rgba(47, 38, 29, .25); rotate: -45deg; transition: transform 180ms ease, background 180ms ease; } .ds-map-pin svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transform: rotate(45deg); } .ds-map-pin:hover { transform: scale(1.16); } .ds-map-pin:focus-visible { outline: 3px solid #8c6f58; outline-offset: 3px; }"
+      "description": "Cafe name label on the map; roast at rest and forest when hovered or selected.",
+      "html": "<button class=\"ds-map-pin\" type=\"button\" aria-pressed=\"false\" aria-label=\"모카가든 선택\">모카가든</button>",
+      "css": ".ds-map-pin { display: inline-block; max-width: 180px; overflow: hidden; padding: 7px 10px; border: 1px solid rgba(255,255,255,.95); border-radius: 9px 9px 9px 2px; background: var(--roast, #8D674C); color: #fff; box-shadow: 0 3px 9px rgba(47, 38, 29, .25); font: 600 11px/1.2 'Noto Sans KR', sans-serif; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background 160ms ease, transform 160ms ease; } .ds-map-pin:hover, .ds-map-pin:focus-visible, .ds-map-pin[aria-pressed='true'] { background: var(--forest, #6B8061); } .ds-map-pin:hover { transform: translateY(-2px); } .ds-map-pin:focus-visible { outline: 3px solid #8c6f58; outline-offset: 3px; }"
+    },
+    {
+      "name": "Nearby Cafe Cluster",
+      "kind": "custom",
+      "refersTo": "map-pin",
+      "description": "Groups map labels that would overlap; the expanded list lets visitors choose any nearby cafe.",
+      "html": "<div class=\"ds-map-cluster\"><div class=\"ds-map-cluster-list\"><strong>가까운 카페 2곳</strong><button type=\"button\">모카가든</button><button type=\"button\">커피 산책</button></div><button class=\"ds-map-cluster-toggle\" type=\"button\" aria-expanded=\"true\" aria-label=\"가까운 카페 2곳 보기\">2곳</button></div>",
+      "css": ".ds-map-cluster { display: grid; justify-items: center; gap: 6px; } .ds-map-cluster-toggle { min-width: 44px; min-height: 44px; padding: 0 10px; border: 2px solid #fff; border-radius: 50%; color: #fff; background: var(--forest, #6B8061); box-shadow: 0 3px 10px rgba(47, 38, 29, .3); font: 800 12px/1 'Noto Sans KR', sans-serif; white-space: nowrap; cursor: pointer; } .ds-map-cluster-toggle:hover, .ds-map-cluster-toggle:focus-visible { background: var(--roast, #8D674C); } .ds-map-cluster-toggle:focus-visible, .ds-map-cluster-list button:focus-visible { outline: 3px solid #8c6f58; outline-offset: 3px; } .ds-map-cluster-list { display: grid; gap: 3px; width: max-content; min-width: 150px; max-width: min(230px, 70vw); max-height: 190px; overflow-y: auto; padding: 8px; border: 1px solid #E6DFD5; border-radius: 10px; background: #FFFEFA; box-shadow: 0 5px 18px rgba(47, 38, 29, .25); } .ds-map-cluster-list strong { padding: 2px 5px 5px; color: #74685F; font-size: 10px; } .ds-map-cluster-list button { min-height: 36px; padding: 6px 8px; border: 0; border-radius: 6px; color: #35271F; background: transparent; font: 600 11px/1.4 'Noto Sans KR', sans-serif; text-align: left; cursor: pointer; } .ds-map-cluster-list button:hover { color: #fff; background: var(--forest, #6B8061); }"
     }
   ],
   "narrative": {
     "northStar": "The Neighborhood Coffee Atlas",
-    "overview": "BEANMAP keeps cafe discovery familiar: a visitor can search by area, switch between map and list, compare plain-language crowd status, then follow a cafe result to its beans. The selected pin, cafe result, and linked bean remain part of one interaction. The visual system uses the supplied coffee-pin mark and palette, Korean sans-serif typography, clear labels, and moderate information density. Warm cream and paper surfaces carry the browsing experience. Espresso provides strong text and primary actions; roast colors identify coffee details, and forest marks selection and active navigation. Cafe, distance, crowd, bean, price, and location content in this build is illustrative. The interface does not claim live availability or exact seat counts.",
+    "overview": "BEANMAP keeps cafe discovery familiar: a visitor can search Kakao places by area, switch between map and list, then open a cafe result. A linked bean appears when BEANMAP has a real catalog relationship for that cafe. The visual system uses the supplied coffee-pin mark and palette, Korean sans-serif typography, clear labels, and moderate information density.\n\nWarm cream and paper surfaces carry the browsing experience. Espresso provides strong text and primary actions; roast colors identify coffee details, and forest marks selection and active navigation. Cafe names, categories, addresses, coordinates, and map links in Cafe Search come from Kakao Places when a JavaScript key is configured. Introductions, hours, tags, beans, and cafe-to-bean links come from approved owner entries. Active owners publish cafe menus as soon as they save them; a menu appears to customers only while its cafe is public. Crowd status prefers recent reports by signed-in visitors whose device location was confirmed at the cafe. If no report exists, it may show an explicitly labeled estimate from visitors who opted in to foreground web location. Coordinates stay on the device for this estimate; the server temporarily holds only a cafe ID signal and expires it after 90 seconds. The interface does not claim exact seat counts.",
     "keyCharacteristics": [
-      "Familiar map and list controls, with a linked bean directly inside each cafe result.",
-      "Plain-language crowd status shown with a source and freshness line.",
+      "Familiar Kakao map and list controls, with a BEANMAP bean link only when one is associated with the selected cafe.",
+      "Plain-language crowd status that gives recent reports priority and labels opt-in foreground location estimates with their source and freshness.",
       "Warm, restrained surfaces with forest selection states.",
-      "Sample labels for illustrative cafes, distances, locations, crowd data, and prices.",
-      "Responsive web/PWA structure with five mobile tabs."
+      "Clear source labels for Kakao place data and sample labels for illustrative crowd, bean, and price details.",
+      "Responsive web/PWA structure with five mobile tabs.",
+      "Direct cafe menu management: owners enter menu names and descriptions, with optional categories, prices, and photos. Customer detail uses compact rows and shows a photo thumbnail only when the owner supplies one."
     ],
     "rules": [
-      { "name": "The Status Evidence Rule", "body": "Every crowd state stays beside its plain-language source and freshness; use the interface's sample labels for illustrative values.", "section": "colors" }
+      {
+        "name": "The Status Evidence Rule",
+        "body": "Every crowd state stays beside its plain-language source and freshness. State that app or web location is checked only to confirm the visitor is at the cafe, and that precise coordinates are not stored. Show the table-count threshold when configured without claiming an exact seat count.",
+        "section": "colors"
+      }
     ],
     "dos": [
       "Do keep map and list switching visible and familiar on phone layouts.",
-      "Do keep a cafe's linked bean beside its cafe result.",
-      "Do show source and freshness for crowd status, including pattern-based and no-report states.",
+      "Do show a cafe's linked bean beside its result when a verified catalog relationship exists.",
+      "Do show owner-entered cafe menus in cafe details and respect the cafe's own visibility state.",
+      "Do show source, freshness, recent on-site reporter count, and the configured table-count threshold for crowd status.",
+      "Do explain the location check when offering crowd reports, and say that precise coordinates are not stored.",
       "Do mark illustrative locations, distances, crowd data, products, and prices as examples.",
       "Do respect reduced-motion preferences for selection and scrolling."
     ],
