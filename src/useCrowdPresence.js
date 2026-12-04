@@ -34,21 +34,28 @@ function metersBetween(first, second) {
   return 6_371_000 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
 }
 
-function normalizeCafeLocations(cafes) {
+function normalizeCafeLocations(cafes, eligiblePlaceIds) {
   const unique = new Map();
   for (const cafe of cafes) {
     const placeId = String(cafe?.kakaoId || cafe?.kakaoPlaceId || "").trim();
     const latitude = Number(cafe?.latitude);
     const longitude = Number(cafe?.longitude);
-    if (!/^\d{1,64}$/.test(placeId) || !Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
+    if (!eligiblePlaceIds.has(placeId) || !/^\d{1,64}$/.test(placeId) || !Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
     if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) continue;
     unique.set(placeId, { placeId, latitude, longitude });
   }
   return [...unique.values()].slice(0, 50);
 }
 
-export function useCrowdPresence(cafes, active = true) {
-  const locations = useMemo(() => normalizeCafeLocations(cafes), [cafes]);
+export function useCrowdPresence(cafes, active = true, crowds = {}) {
+  const eligiblePlaceIdsKey = Object.keys(crowds)
+    .filter((placeId) => Number(crowds[placeId]?.tableCount) > 0)
+    .sort()
+    .join(",");
+  const locations = useMemo(() => normalizeCafeLocations(
+    cafes,
+    new Set(eligiblePlaceIdsKey ? eligiblePlaceIdsKey.split(",") : []),
+  ), [cafes, eligiblePlaceIdsKey]);
   const locationsRef = useRef(locations);
   locationsRef.current = locations;
   const [status, setStatus] = useState("off");
