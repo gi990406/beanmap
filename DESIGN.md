@@ -152,6 +152,10 @@ The desktop shell is capped at 1260px and pairs a left navigation rail with a ce
 
 Spacing is built from compact 4–8px groups, 12–16px control and card insets, and larger section gaps. Sample cafe results use a two-column image and information layout; Kakao results use a location-category block instead of invented imagery. A verified bean row sits directly below cafe details when one is available. Search, filter, view-switch, source, and result labels remain in the natural reading order.
 
+## Android application
+
+The native Android customer app inherits the espresso, roast, cream, forest, and paper palette through Material 3 color roles, with separate light and dark schemes. Use the BEANMAP mark in the top app bar and keep Korean copy, source labels, and crowd freshness beside the facts they qualify. Compact layouts use the five-destination Material navigation bar; expanded layouts use a navigation rail. System Back, predictive Back, system font scaling, and safe drawing insets remain native. Keep touch targets at least 48 dp. Kakao's map logo stays visible and unobscured inside the native map.
+
 ## Elevation & Depth
 
 Depth is a hybrid of warm tonal surfaces, fine borders, and selective soft shadows. Cards and rows mostly sit flat on the page; the map pins, view switch, region menu, and toast use shadows to clarify their layer or interaction. Avoid adding shadow to every surface.

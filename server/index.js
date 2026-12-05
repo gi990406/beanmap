@@ -1014,6 +1014,39 @@ async function handleApi(req, res) {
     return json(res, 200, { cafes: await publicCafeRows(ids) });
   }
 
+  if (path === "/api/places/search" && req.method === "GET") {
+    const apiKey = String(process.env.KAKAO_REST_API_KEY || "").trim();
+    if (!apiKey) throw new HttpError(503, "카카오 장소 검색을 설정한 뒤 이용할 수 있어요.");
+    const query = requiredText(url.searchParams.get("query"), "검색어", 100);
+    const requestedPage = Number(url.searchParams.get("page") || 1);
+    if (!Number.isInteger(requestedPage) || requestedPage < 1 || requestedPage > 45) {
+      throw new HttpError(400, "검색 페이지를 확인해 주세요.");
+    }
+    const params = new URLSearchParams({ query, category_group_code: "CE7", page: String(requestedPage), size: "15" });
+    const hasX = url.searchParams.has("x");
+    const hasY = url.searchParams.has("y");
+    if (hasX !== hasY) throw new HttpError(400, "카페 검색 위치를 확인해 주세요.");
+    if (hasX) {
+      const location = coordinatePair({ longitude: url.searchParams.get("x"), latitude: url.searchParams.get("y") }, "검색");
+      params.set("x", String(location.longitude));
+      params.set("y", String(location.latitude));
+      params.set("sort", "distance");
+    }
+    let kakaoResponse;
+    try {
+      kakaoResponse = await fetch(`https://dapi.kakao.com/v2/local/search/keyword.json?${params}`, {
+        headers: { Authorization: `KakaoAK ${apiKey}` },
+        signal: AbortSignal.timeout(8000),
+      });
+    } catch {
+      throw new HttpError(502, "카카오 장소 검색에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.");
+    }
+    if (kakaoResponse.status === 429) throw new HttpError(429, "카카오 장소 검색 요청이 많아요. 잠시 후 다시 시도해 주세요.");
+    if (!kakaoResponse.ok) throw new HttpError(502, "카카오 장소 검색 설정을 확인해 주세요.");
+    const results = await kakaoResponse.json();
+    return json(res, 200, { meta: results.meta || {}, documents: results.documents || [] });
+  }
+
   if (path === "/api/crowd/status" && req.method === "GET") {
     const ids = [...new Set((url.searchParams.get("placeIds") || "").split(",").filter(Boolean))];
     if (ids.length > 50 || ids.some((id) => !/^\d{1,64}$/.test(id))) throw new HttpError(400, "카페 목록을 확인해 주세요.");

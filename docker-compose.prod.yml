@@ -1,6 +1,17 @@
 name: beanmap-production
 
 services:
+  mysql-keypair-init:
+    image: mysql:8.4
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/init-mysql-keypair.sh"]
+    volumes:
+      - mysql_private_key:/mysql-private-key
+      - mysql_public_key:/mysql-public-key
+      - ./server/init-mysql-keypair.sh:/init-mysql-keypair.sh:ro
+    network_mode: none
+    restart: "no"
+
   db:
     image: mysql:8.4
     environment:
@@ -13,8 +24,12 @@ services:
       - mysqld
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_0900_ai_ci
+      - --caching-sha2-password-private-key-path=/mysql-private-key/private_key.pem
+      - --caching-sha2-password-public-key-path=/mysql-public-key/public_key.pem
     volumes:
       - mysql_data:/var/lib/mysql
+      - mysql_private_key:/mysql-private-key:ro
+      - mysql_public_key:/mysql-public-key:ro
       - ./server/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
@@ -25,6 +40,9 @@ services:
     networks:
       - database
     restart: unless-stopped
+    depends_on:
+      mysql-keypair-init:
+        condition: service_completed_successfully
 
   api:
     build:
@@ -38,15 +56,16 @@ services:
       DB_NAME: ${DB_NAME:?Set DB_NAME in .env.production}
       DB_USER: ${DB_USER:?Set DB_USER in .env.production}
       DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env.production}
-      DB_SERVER_PUBLIC_KEY_PATH: /mysql-data/public_key.pem
+      DB_SERVER_PUBLIC_KEY_PATH: /mysql-public-key/public_key.pem
       WEB_ORIGIN: https://${DOMAIN:?Set DOMAIN in .env.production}
+      KAKAO_REST_API_KEY: ${KAKAO_REST_API_KEY:-}
       ADMIN_ID: ${ADMIN_ID:?Set ADMIN_ID in .env.production}
       ADMIN_EMAIL: ${ADMIN_EMAIL:?Set ADMIN_EMAIL in .env.production}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env.production}
       COOKIE_SECURE: "true"
       TRUST_PROXY: "true"
     volumes:
-      - mysql_data:/mysql-data:ro
+      - mysql_public_key:/mysql-public-key:ro
     expose:
       - "8787"
     healthcheck:
@@ -108,5 +127,7 @@ networks:
 
 volumes:
   mysql_data:
+  mysql_private_key:
+  mysql_public_key:
   caddy_data:
   caddy_config:
