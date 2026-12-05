@@ -385,7 +385,7 @@ private fun CrowdPanel(
                 Text("혼잡 기준 ${crowd.tableCount}개 × ${crowd.crowdMultiplier}명", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text("정확한 좌석 수가 아닌 최근 정보예요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (account?.role == "customer") {
+            if (account?.role == "customer" && !cafe.ownerCafeId.isNullOrBlank()) {
                 Text("카페 현장에서 혼잡도 제보", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Button(onClick = { onReport("calm") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 7.dp, vertical = 8.dp)) { Text("여유") }
@@ -393,6 +393,8 @@ private fun CrowdPanel(
                     OutlinedButton(onClick = { onReport("busy") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 7.dp, vertical = 8.dp)) { Text("혼잡") }
                 }
                 Text("100m 이내, 위치 정확도 50m 이내에서만 제보할 수 있어요. 좌표는 현장 확인 후 저장하지 않아요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else if (account?.role == "customer") {
+                Text("공개 승인된 BEANMAP 카페에서만 혼잡도를 제보할 수 있어요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 Text("로그인한 일반 회원만 현장 제보를 할 수 있어요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedButton(onClick = onLogin, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("로그인하기") }
