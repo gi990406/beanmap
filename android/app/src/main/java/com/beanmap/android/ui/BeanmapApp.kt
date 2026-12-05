@@ -96,6 +96,7 @@ fun BeanmapApp() {
     var searchError by remember { mutableStateOf<String?>(null) }
     var showMap by rememberSaveable { mutableStateOf(true) }
     var center by remember { mutableStateOf(MapCenter(37.5665, 126.9780)) }
+    var locationSearchCenter by remember { mutableStateOf<MapCenter?>(null) }
     var crowds by remember { mutableStateOf<Map<String, CrowdStatus>>(emptyMap()) }
     var account by remember { mutableStateOf<Customer?>(null) }
     var accountLoading by remember { mutableStateOf(true) }
@@ -131,8 +132,17 @@ fun BeanmapApp() {
         searchLoading = true
         searchError = null
         try {
-            val places = repository.searchPlaces(searchQuery.ifBlank { "카페" }, center.latitude, center.longitude)
+            val places = repository.searchPlaces(
+                searchQuery.ifBlank { "카페" },
+                locationSearchCenter?.latitude,
+                locationSearchCenter?.longitude,
+            )
             searchResults = places
+            if (locationSearchCenter == null) {
+                places.firstOrNull { it.latitude != null && it.longitude != null }?.let { firstPlace ->
+                    center = MapCenter(firstPlace.latitude!!, firstPlace.longitude!!)
+                }
+            }
             crowds = crowds + repository.loadCrowds(places.map(CafePlace::placeId))
         } catch (error: Exception) {
             searchError = error.message ?: "카페 검색을 완료하지 못했어요."
@@ -201,7 +211,9 @@ fun BeanmapApp() {
                     snackbar.showSnackbar("현재 위치를 확인하지 못했어요. 위치 서비스를 켜고 다시 시도해 주세요.")
                 } else when (pending) {
                     LocationRequest.SearchNearby -> {
-                        center = MapCenter(fix.latitude, fix.longitude)
+                        val nearbyCenter = MapCenter(fix.latitude, fix.longitude)
+                        center = nearbyCenter
+                        locationSearchCenter = nearbyCenter
                         searchPlaces()
                     }
                     is LocationRequest.Report -> {

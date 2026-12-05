@@ -1,7 +1,9 @@
 package com.beanmap.android.ui
 
 import android.annotation.SuppressLint
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -19,7 +21,7 @@ data class DeviceFix(val latitude: Double, val longitude: Double, val accuracy: 
 @SuppressLint("MissingPermission", "DeprecatedCallableAddReplaceWith")
 suspend fun currentDeviceFix(context: Context): DeviceFix? = withContext(Dispatchers.Main.immediate) {
     val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-    val fineLocationGranted = context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    val fineLocationGranted = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
     val providers = manager.getProviders(true)
     val provider = if (fineLocationGranted) {
         providers.firstOrNull { it == LocationManager.GPS_PROVIDER }
@@ -33,7 +35,7 @@ suspend fun currentDeviceFix(context: Context): DeviceFix? = withContext(Dispatc
         return@withContext cached
     }
 
-    suspendCancellableCoroutine< Location? > { continuation ->
+    suspendCancellableCoroutine<Location?> { continuation ->
         val handler = Handler(Looper.getMainLooper())
         lateinit var listener: LocationListener
         val timeout = Runnable {
