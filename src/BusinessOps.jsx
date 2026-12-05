@@ -1,11 +1,13 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import KakaoPlaceMap from "./KakaoPlaceMap.jsx";
 import { apiBase, apiRequest } from "./api.js";
+import { safeExternalHttpUrl } from "./urlSafety.js";
 import { kakaoMapKey, loadKakaoMaps, normalizeKakaoPlace } from "./kakaoMaps.js";
 import "./business-ops.css";
 
 const adminNav = [
   { id: "cafes", label: "카페와 상품", icon: "store" },
+  { id: "banner-ads", label: "배너 광고", icon: "megaphone" },
   { id: "beans", label: "상품 관리", icon: "bean" },
   { id: "claims", label: "점주 승인", icon: "check" },
   { id: "members", label: "회원 관리", icon: "users" },
@@ -15,6 +17,7 @@ const adminNav = [
 
 const ownerNav = [
   { id: "cafes", label: "카페 정보", icon: "store" },
+  { id: "banner-ads", label: "배너 광고", icon: "megaphone" },
   { id: "menu", label: "메뉴 관리", icon: "coffee" },
   { id: "beans", label: "상품 관리", icon: "bean" },
   { id: "reservations", label: "방문 예약", icon: "clock" },
@@ -48,6 +51,7 @@ function Icon({ name, size = 18 }) {
     back: <><path d="m15 18-6-6 6-6" /><path d="M9 12h11" /></>,
     exit: <><path d="M10 17l5-5-5-5m5 5H3" /><path d="M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7" /></>,
     coffee: <><path d="M4 8h13v7a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM17 10h1a3 3 0 0 1 0 6h-2" /><path d="M8 4c0 1 1 1.4 1 2.4M12 4c0 1 1 1.4 1 2.4" /></>,
+    megaphone: <><path d="m4 11 15-6v14l-15-6z" /><path d="M4 11v2m4 2 2 5h4l-2-7" /><path d="M19 9a3 3 0 0 1 0 6" /></>,
   };
   return <svg {...shared}>{paths[name] || paths.grid}</svg>;
 }
@@ -167,6 +171,7 @@ export default function BusinessOps() {
     return <OpsShell role="admin" user={user} nav={adminNav} page={page} title={currentNav.label} onNavigate={navigate} onLogout={logout}>
       {page === "cafes" && <AdminCafePage onNavigate={navigate} />}
       {page === "claims" && <AdminClaimsPage />}
+      {page === "banner-ads" && <AdminBannerAdsPage />}
       {page === "members" && <AdminMembersPage currentUser={user} />}
       {page === "payments" && <AdminPaymentsPage />}
       {page === "overview" && <AdminOverview onNavigate={navigate} />}
@@ -176,7 +181,7 @@ export default function BusinessOps() {
 
   const currentNav = ownerNav.find((item) => item.id === page) || ownerNav[0];
   return <OpsShell role="owner" user={user} nav={ownerNav} page={page} title={currentNav.label} onNavigate={navigate} onLogout={logout}>
-    {page === "menu" ? <OwnerMenuPage onNavigate={navigate} /> : page === "beans" ? <OwnerBeanPage /> : page === "reservations" ? <OwnerReservationPage /> : <OwnerCafePage onNavigate={navigate} />}
+    {page === "banner-ads" ? <OwnerBannerAdsPage /> : page === "menu" ? <OwnerMenuPage onNavigate={navigate} /> : page === "beans" ? <OwnerBeanPage /> : page === "reservations" ? <OwnerReservationPage /> : <OwnerCafePage onNavigate={navigate} />}
   </OpsShell>;
 }
 
@@ -281,8 +286,8 @@ function AuthScreen({ role, initialError, onAuthenticated }) {
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("사업자등록증 파일을 읽지 못했어요."));
-    reader.onerror = () => reject(new Error("사업자등록증 파일을 읽지 못했어요. 다시 첨부해 주세요."));
+    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("파일을 읽지 못했어요. 원본 파일을 다시 첨부해 주세요."));
+    reader.onerror = () => reject(new Error("파일을 읽지 못했어요. 원본 파일을 다시 첨부해 주세요."));
     reader.readAsDataURL(file);
   });
 }
@@ -388,10 +393,10 @@ function PlacePicker({ selected, onSelect }) {
           <span>{selected.roadAddress || selected.address}</span>
           {selected.phone && <span>{selected.phone}</span>}
         </div>
-        <a href={selected.placeUrl} target="_blank" rel="noreferrer">
+        {safeExternalHttpUrl(selected.placeUrl) && <a href={safeExternalHttpUrl(selected.placeUrl)} target="_blank" rel="noreferrer">
           <span>지도에서 위치 보기</span>
           <Icon name="arrow" size={14} />
-        </a>
+        </a>}
       </div>
     )}
   </div>;
@@ -544,7 +549,7 @@ function AdminCafePage({ onNavigate }) {
       <aside className="ops-detail-panel" aria-label="선택한 카페 정보">
         {detailLoading ? <LoadingLine label="카페 상세 정보를 불러오고 있어요…" /> : detail ? <>
           <div className="ops-detail-head"><div><h2>{detail.name}</h2><p>{detail.category || "카카오 장소"} · {detail.address || "주소 미등록"}</p></div><Badge status={detail.status} /></div>
-          {detail.placeUrl && <a className="ops-map-link" href={detail.placeUrl} target="_blank" rel="noreferrer"><Icon name="pin" size={16} />지도에서 위치 확인<Icon name="arrow" size={14} /></a>}
+          {safeExternalHttpUrl(detail.placeUrl) && <a className="ops-map-link" href={safeExternalHttpUrl(detail.placeUrl)} target="_blank" rel="noreferrer"><Icon name="pin" size={16} />지도에서 위치 확인<Icon name="arrow" size={14} /></a>}
           <div className="ops-facts"><div><span>도로명 주소</span><strong>{detail.roadAddress || "미등록"}</strong></div><div><span>전화번호</span><strong>{detail.phone || "미등록"}</strong></div><div><span>카카오 장소 ID</span><strong>{detail.kakaoPlaceId}</strong></div><div><span>점주 계정</span><strong>{detail.memberships?.length ? detail.memberships.map((member) => `${member.name} · ${statusLabel(member.status)}`).join(" / ") : "신청 없음"}</strong></div></div>
           {detail.pendingProfileChange && <div className="ops-detail-section ops-profile-review">
             <div className="ops-section-heading"><h3>점주 정보 변경 요청</h3><Badge status="pending" /></div>
@@ -619,7 +624,7 @@ function AdminClaimsPage() {
     <ErrorLine error={error} onRetry={() => setRevision((value) => value + 1)} />
     {loading ? <LoadingLine label="점주 신청을 불러오고 있어요…" /> : claims.length ? <div className="ops-review-layout"><ul className="ops-review-list" aria-label="점주 신청 목록">{claims.map((claim) => <li key={claim.id}><button className={selected?.id === claim.id ? "selected" : ""} aria-pressed={selected?.id === claim.id} onClick={() => { setSelectedId(claim.id); setNote(claim.note || ""); }}><span><strong>{claim.cafe.name}</strong><small>{claim.memberName} · {claim.memberEmail}</small><small>{claim.cafe.address}</small></span><Badge status={claim.status} /></button></li>)}</ul>
       {selected && <article className="ops-review-detail"><div className="ops-detail-head"><div><h2>{selected.cafe.name}</h2><p>{selected.cafe.address || "주소 미등록"}</p></div><Badge status={selected.status} /></div>
-        {selected.cafe.placeUrl && <a className="ops-map-link" href={selected.cafe.placeUrl} target="_blank" rel="noreferrer"><Icon name="pin" size={16} />지도에서 장소 확인<Icon name="arrow" size={14} /></a>}
+        {safeExternalHttpUrl(selected.cafe.placeUrl) && <a className="ops-map-link" href={safeExternalHttpUrl(selected.cafe.placeUrl)} target="_blank" rel="noreferrer"><Icon name="pin" size={16} />지도에서 장소 확인<Icon name="arrow" size={14} /></a>}
         <div className="ops-facts"><div><span>신청자</span><strong>{selected.memberName}</strong></div><div><span>계정</span><strong>{selected.memberEmail}</strong></div><div><span>카카오 장소</span><strong>{selected.cafe.kakaoPlaceId}</strong></div><div><span>카페 공개 상태</span><strong>{statusLabel(selected.cafe.status)}</strong></div></div>
         {selected.businessDocumentAvailable
           ? <div className="ops-business-document-review"><div><strong>사업자등록증</strong><small>점주 가입 시 첨부한 확인 서류</small></div><a className="ops-button-secondary" href={`${apiBase}/admin/claims/${selected.id}/business-document`}>파일 다운로드</a></div>
@@ -824,6 +829,85 @@ function AdminPaymentsPage() {
   </section>;
 }
 
+function bannerStatusText(status) {
+  return status === "inactive" ? "새 배너로 교체됨" : statusNames[status] || "상태 확인";
+}
+
+function AdminBannerAdsPage() {
+  const [status, setStatus] = useState("pending");
+  const [bannerAds, setBannerAds] = useState([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [note, setNote] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const selected = bannerAds.find((banner) => banner.id === selectedId) || bannerAds[0] || null;
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError("");
+    apiRequest("/admin/banner-ads?status=" + status).then(({ bannerAds: rows }) => {
+      if (cancelled) return;
+      setBannerAds(rows || []);
+      setSelectedId((current) => rows?.some((banner) => banner.id === current) ? current : rows?.[0]?.id || "");
+      setNote(rows?.find((banner) => banner.id === selectedId)?.reviewNote || "");
+    }).catch((requestError) => {
+      if (!cancelled) {
+        setError(requestError.message);
+        setBannerAds([]);
+        setSelectedId("");
+      }
+    }).finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [status, revision]);
+
+  async function review(decision) {
+    if (!selected) return;
+    setBusy(true);
+    setError("");
+    try {
+      await apiRequest("/admin/banner-ads/" + selected.id, { method: "PATCH", body: { decision, note } });
+      setRevision((value) => value + 1);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="ops-banner-admin">
+    <PageTitle title="배너 광고" lead="점주가 신청한 가로형 배너 이미지를 확인하고 공개 여부를 결정해요." action={<Select label="배너 광고 상태" value={status} onChange={setStatus} options={[{ value: "pending", label: "검토 대기" }, { value: "approved", label: "승인" }, { value: "rejected", label: "반려" }, { value: "inactive", label: "교체됨" }]} />} />
+    <ErrorLine error={error} onRetry={() => setRevision((value) => value + 1)} />
+    {loading ? <LoadingLine label="배너 광고 신청을 불러오고 있어요…" /> : bannerAds.length ? <div className="ops-banner-admin-layout">
+      <ul className="ops-banner-review-list" aria-label="배너 광고 신청 목록">{bannerAds.map((banner) => <li key={banner.id}>
+        <button type="button" className={selected?.id === banner.id ? "selected" : ""} aria-pressed={selected?.id === banner.id} onClick={() => { setSelectedId(banner.id); setNote(banner.reviewNote || ""); }}>
+          <img src={resourceUrl(banner.imageUrl)} crossOrigin="use-credentials" alt="" loading="lazy" />
+          <span><strong>{banner.cafeName}</strong><small>{banner.requester?.name} · {banner.requester?.email}</small><small>{new Date(banner.requestedAt).toLocaleString("ko-KR")}</small></span>
+          <Badge status={banner.status}>{bannerStatusText(banner.status)}</Badge>
+        </button>
+      </li>)}</ul>
+      {selected && <article className="ops-banner-review-detail">
+        <div className="ops-detail-head"><div><h2>{selected.cafeName}</h2><p>{selected.cafeAddress || "주소 미등록"}</p></div><Badge status={selected.status}>{bannerStatusText(selected.status)}</Badge></div>
+        <div className="ops-banner-review-image"><img src={resourceUrl(selected.imageUrl)} crossOrigin="use-credentials" alt={selected.cafeName + " 배너 광고 신청 이미지"} /></div>
+        <div className="ops-facts">
+          <div><span>신청자</span><strong>{selected.requester?.name || "정보 없음"}</strong></div>
+          <div><span>계정</span><strong>{selected.requester?.email || "정보 없음"}</strong></div>
+          <div><span>이미지 크기</span><strong>{selected.imageWidth} × {selected.imageHeight}px · {Number((selected.imageWidth / selected.imageHeight).toFixed(2))}:1</strong></div>
+          <div><span>신청 일시</span><strong>{new Date(selected.requestedAt).toLocaleString("ko-KR")}</strong></div>
+          {selected.reviewedAt && <div><span>검토 일시</span><strong>{new Date(selected.reviewedAt).toLocaleString("ko-KR")}</strong></div>}
+        </div>
+        {selected.reviewNote && selected.status !== "pending" && <div className="ops-note-callout">{selected.reviewNote}</div>}
+        {selected.status === "pending" && <>
+          <Field label="검토 메모 또는 반려 사유" value={note} onChange={(event) => setNote(event.target.value)} type="textarea" placeholder="반려할 경우 사유를 적어 주세요." rows={3} />
+          <div className="ops-action-row"><button type="button" className="ops-button-secondary" disabled={busy} onClick={() => review("reject")}>반려</button><button type="button" className="ops-button-primary" disabled={busy} onClick={() => review("approve")}>{busy ? "처리 중…" : "배너 승인"}</button></div>
+        </>}
+      </article>}
+    </div> : error ? null : <Empty title="배너 광고 신청이 없어요" body="점주가 가로형 이미지를 제출하면 이곳에서 확인할 수 있어요." />}
+  </section>;
+}
+
 function AdminOverview({ onNavigate }) {
   const [summary, setSummary] = useState(null);
   const [error, setError] = useState("");
@@ -844,6 +928,7 @@ function AdminOverview({ onNavigate }) {
     {loading ? <LoadingLine /> : summary && <div className="ops-overview-list">
       <button onClick={() => onNavigate("claims")}><span><Icon name="check" /><strong>점주 승인 요청</strong></span><b>{summary.ownerRequests}</b><small>대기 중인 신청</small><Icon name="arrow" size={15} /></button>
       <button onClick={() => onNavigate("cafes")}><span><Icon name="store" /><strong>카페 검토</strong></span><b>{summary.cafeReviews}</b><small>공개 검토 중인 카페</small><Icon name="arrow" size={15} /></button>
+      <button onClick={() => onNavigate("banner-ads")}><span><Icon name="megaphone" /><strong>배너 광고 검토</strong></span><b>{summary.bannerAds}</b><small>검토 대기 중인 광고</small><Icon name="arrow" size={15} /></button>
       <button onClick={() => onNavigate("members")}><span><Icon name="users" /><strong>관리 회원</strong></span><b>{summary.members}</b><small>점주와 일반 회원</small><Icon name="arrow" size={15} /></button>
       <button onClick={() => onNavigate("payments")}><span><Icon name="credit" /><strong>결제 확인</strong></span><b>{summary.paymentAttention}</b><small>대기 또는 환불 요청 기록</small><Icon name="arrow" size={15} /></button>
     </div>}
@@ -892,8 +977,137 @@ function OwnerCafePage({ onNavigate }) {
     {notice && <div className="ops-notice" role="status">{notice}<button onClick={() => setNotice("")} aria-label="알림 닫기"><Icon name="close" size={15} /></button></div>}
     {showClaim && <section className="ops-claim-panel"><div className="ops-section-heading"><h2>관리할 카페 찾기</h2><button onClick={() => { setShowClaim(false); setClaimPlace(null); }} aria-label="카페 검색 닫기"><Icon name="close" /></button></div><PlacePicker selected={claimPlace} onSelect={setClaimPlace} /><p className="ops-inline-hint">카카오 장소를 선택한 뒤 관리 신청을 보내 주세요. 관리자 확인이 끝나면 카페가 계정에 연결돼요.</p><button className="ops-button-primary" disabled={!claimPlace || claimBusy} onClick={() => claimPlace && submitClaim(claimPlace)}>{claimBusy ? "신청 중…" : "이 카페 관리 신청"}</button></section>}
     <ErrorLine error={error} onRetry={() => setRevision((value) => value + 1)} />
-    {loading ? <LoadingLine label="내 카페를 불러오고 있어요…" /> : cafes.length ? <div className="ops-owner-cafe-layout"><nav className="ops-owner-cafe-list" aria-label="내 카페 목록">{cafes.map((cafe) => <button className={selected?.id === cafe.id ? "selected" : ""} key={cafe.id} onClick={() => setSelectedId(cafe.id)}><span><strong>{cafe.name}</strong><small>{cafe.roadAddress || cafe.address}</small></span><Badge status={cafe.membershipStatus} /></button>)}</nav>
-      {selected && <OwnerCafeEditor cafe={selected} onSaved={() => setRevision((value) => value + 1)} onManageBeans={() => onNavigate("beans")} />}</div> : !showClaim && <Empty title="연결된 카페가 없어요" body="카카오 장소에서 본인 카페를 찾아 관리 권한을 신청해 주세요." action={() => setShowClaim(true)} actionLabel="카페 찾기" />}
+    {loading && !cafes.length ? <LoadingLine label="내 카페를 불러오고 있어요…" /> : cafes.length ? <div className="ops-owner-cafe-layout"><nav className="ops-owner-cafe-list" aria-label="내 카페 목록">{cafes.map((cafe) => <button className={selected?.id === cafe.id ? "selected" : ""} key={cafe.id} onClick={() => setSelectedId(cafe.id)}><span><strong>{cafe.name}</strong><small>{cafe.roadAddress || cafe.address}</small></span><Badge status={cafe.membershipStatus} /></button>)}</nav>
+      {selected && <OwnerCafeEditor key={selected.id} cafe={selected} onSaved={() => setRevision((value) => value + 1)} onManageBeans={() => onNavigate("beans")} />}</div> : !showClaim && <Empty title="연결된 카페가 없어요" body="카카오 장소에서 본인 카페를 찾아 관리 권한을 신청해 주세요." action={() => setShowClaim(true)} actionLabel="카페 찾기" />}
+  </section>;
+}
+
+function OwnerBannerAdsPage() {
+  const [cafes, setCafes] = useState([]);
+  const [bannerAds, setBannerAds] = useState([]);
+  const [selectedCafeId, setSelectedCafeId] = useState("");
+  const [imageFile, setImageFile] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState("");
+  const [imageError, setImageError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const eligibleCafes = cafes.filter((cafe) => cafe.membershipStatus === "active" && cafe.status === "published");
+  const selectedCafe = eligibleCafes.find((cafe) => cafe.id === selectedCafeId) || eligibleCafes[0] || null;
+  const hasPending = bannerAds.some((banner) => banner.cafeId === selectedCafe?.id && banner.status === "pending");
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError("");
+    Promise.all([apiRequest("/owner/cafes"), apiRequest("/owner/banner-ads")]).then(([cafeResponse, bannerResponse]) => {
+      if (cancelled) return;
+      const cafeRows = cafeResponse.cafes || [];
+      setCafes(cafeRows);
+      setBannerAds(bannerResponse.bannerAds || []);
+      setSelectedCafeId((current) => cafeRows.some((cafe) => cafe.id === current && cafe.status === "published" && cafe.membershipStatus === "active")
+        ? current
+        : cafeRows.find((cafe) => cafe.status === "published" && cafe.membershipStatus === "active")?.id || "");
+    }).catch((requestError) => {
+      if (!cancelled) setError(requestError.message);
+    }).finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [revision]);
+
+  useEffect(() => () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
+
+  function selectImage(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    setError("");
+    setImageError("");
+    if (!file) return;
+    setImageFile(null);
+    setPreviewUrl("");
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setImageError("JPG, PNG 또는 WebP 이미지로 첨부해 주세요.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setImageError("배너 이미지는 5MB 이하로 첨부해 주세요.");
+      return;
+    }
+    const imageUrl = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      const { naturalWidth: width, naturalHeight: height } = image;
+      if (width < 600 || width > 12000 || height > 6000) {
+        URL.revokeObjectURL(imageUrl);
+        setImageFile(null);
+        setPreviewUrl("");
+        setImageError("가로 600~12,000px, 세로 6,000px 이하 이미지로 첨부해 주세요.");
+      } else if (width < height * 2) {
+        URL.revokeObjectURL(imageUrl);
+        setImageFile(null);
+        setPreviewUrl("");
+        setImageError("배너 이미지는 가로가 세로의 2배 이상이어야 해요.");
+      } else {
+        setImageFile(file);
+        setPreviewUrl(imageUrl);
+      }
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(imageUrl);
+      setImageFile(null);
+      setPreviewUrl("");
+      setImageError("이미지 파일을 읽지 못했어요. 원본 이미지를 다시 첨부해 주세요.");
+    };
+    image.src = imageUrl;
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    if (!selectedCafe || !imageFile || hasPending) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const image = { mimeType: imageFile.type, size: imageFile.size, dataUrl: await readFileAsDataUrl(imageFile) };
+      await apiRequest("/owner/cafes/" + selectedCafe.id + "/banner-ads", { method: "POST", body: { image } });
+      setImageFile(null);
+      setPreviewUrl("");
+      setImageError("");
+      setNotice("배너 광고 신청을 보냈어요. 관리자 승인 후 고객 화면에 공개돼요.");
+      setRevision((value) => value + 1);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="ops-banner-owner">
+    <PageTitle title="배너 광고 신청" lead="카페를 알릴 가로형 이미지 광고를 제출하고 검토 상태를 확인해요." />
+    <ErrorLine error={error} onRetry={() => setRevision((value) => value + 1)} />
+    {notice && <div className="ops-notice" role="status">{notice}<button type="button" onClick={() => setNotice("")} aria-label="알림 닫기"><Icon name="close" size={15} /></button></div>}
+    {loading ? <LoadingLine label="신청 가능한 카페와 광고를 불러오고 있어요…" /> : <>
+      {eligibleCafes.length ? <form className="ops-banner-owner-form" onSubmit={submit}>
+        <div className="ops-banner-owner-copy"><span className="ops-banner-label">이미지 규격</span><h2>가로가 긴 배너로 카페를 소개해요</h2><p>이미지는 가로:세로 2:1 이상, 가로 600~12,000px, 세로 6,000px 이하로 준비해 주세요. 1200×400px를 권장해요.</p></div>
+        <label className="ops-field" htmlFor="owner-banner-cafe"><span>광고할 카페</span><select id="owner-banner-cafe" value={selectedCafe?.id || ""} onChange={(event) => setSelectedCafeId(event.target.value)}>{eligibleCafes.map((cafe) => <option key={cafe.id} value={cafe.id}>{cafe.name}</option>)}</select><small>공개 승인된 카페만 광고를 신청할 수 있어요.</small></label>
+        <label className="ops-field ops-banner-file" htmlFor="owner-banner-image"><span>배너 이미지</span><input id="owner-banner-image" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" onChange={selectImage} disabled={busy || hasPending} /><small>JPG, PNG 또는 WebP · 최대 5MB · 가로:세로 2:1 이상</small></label>
+        {imageError && <p className="ops-business-document-error" role="alert">{imageError}</p>}
+        {previewUrl && <div className="ops-banner-owner-preview"><img src={previewUrl} alt="선택한 배너 이미지 미리보기" /><span>{imageFile?.name} · {imageFile ? (imageFile.size / 1024 / 1024).toFixed(2) + "MB" : ""}</span></div>}
+        {hasPending && <p className="ops-note-callout">이 카페의 광고 신청을 관리자가 검토하고 있어요. 검토가 끝나면 새 이미지를 신청할 수 있어요.</p>}
+        <button className="ops-button-primary" type="submit" disabled={busy || !imageFile || Boolean(imageError) || hasPending}>{busy ? "신청 중…" : "배너 광고 신청"}</button>
+      </form> : <div className="ops-banner-owner-empty"><Empty title="신청 가능한 카페가 없어요" body="카페 관리 권한과 카페 공개 승인이 완료되면 배너 광고를 신청할 수 있어요." /></div>}
+      <section className="ops-banner-history" aria-labelledby="owner-banner-history-heading">
+        <div className="ops-section-heading"><h2 id="owner-banner-history-heading">광고 신청 내역</h2><span>{bannerAds.length}건</span></div>
+        {bannerAds.length ? <ul>{bannerAds.map((banner) => <li key={banner.id}>
+          <img src={resourceUrl(banner.imageUrl)} crossOrigin="use-credentials" alt="" loading="lazy" />
+          <div><strong>{banner.cafeName}</strong><small>{new Date(banner.requestedAt).toLocaleString("ko-KR")}</small>{banner.reviewNote && <p>{banner.reviewNote}</p>}</div>
+          <Badge status={banner.status}>{bannerStatusText(banner.status)}</Badge>
+        </li>)}</ul> : <p className="ops-inline-hint">아직 신청한 배너 광고가 없어요.</p>}
+      </section>
+    </>}
   </section>;
 }
 
@@ -905,6 +1119,7 @@ function OwnerMenuPage({ onNavigate }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
+  const createdMenuId = useRef("");
   const managedCafes = cafes.filter((cafe) => cafe.membershipStatus === "active");
   const selectedCafe = managedCafes.find((cafe) => cafe.id === selectedCafeId) || null;
   const menus = selectedCafe?.menus || [];
@@ -922,13 +1137,17 @@ function OwnerMenuPage({ onNavigate }) {
       setSelectedCafeId((current) => activeRows.some((cafe) => cafe.id === current) ? current : activeRows[0]?.id || "");
       const allMenus = activeRows.flatMap((cafe) => cafe.menus || []);
       setSelectedMenuId((current) => allMenus.some((menu) => menu.id === current) ? current : allMenus[0]?.id || "");
-      setIsNew(false);
+      if (createdMenuId.current && allMenus.some((menu) => String(menu.id) === createdMenuId.current)) {
+        createdMenuId.current = "";
+        setIsNew(false);
+      }
     }).catch((requestError) => { if (!cancelled) setError(requestError.message); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [revision]);
 
   function selectCafe(cafeId) {
+    createdMenuId.current = "";
     setSelectedCafeId(cafeId);
     const nextCafe = managedCafes.find((cafe) => cafe.id === cafeId);
     setSelectedMenuId(nextCafe?.menus?.[0]?.id || "");
@@ -939,8 +1158,8 @@ function OwnerMenuPage({ onNavigate }) {
     if (!selectedCafe) throw new Error("먼저 메뉴를 등록할 카페를 선택해 주세요.");
     if (isNew) {
       const { menu } = await apiRequest(`/owner/cafes/${selectedCafe.id}/menus`, { method: "POST", body: form });
+      createdMenuId.current = String(menu.id);
       setSelectedMenuId(menu.id);
-      setIsNew(false);
     } else if (selectedMenu) {
       await apiRequest(`/owner/cafes/${selectedCafe.id}/menus/${selectedMenu.id}`, { method: "PATCH", body: form });
     }
@@ -950,12 +1169,14 @@ function OwnerMenuPage({ onNavigate }) {
   async function deleteMenu() {
     if (!selectedCafe || !selectedMenu) return;
     await apiRequest(`/owner/cafes/${selectedCafe.id}/menus/${selectedMenu.id}`, { method: "DELETE" });
+    createdMenuId.current = "";
     setSelectedMenuId("");
     setIsNew(false);
     setRevision((value) => value + 1);
   }
 
   function startNewMenu() {
+    createdMenuId.current = "";
     setSelectedMenuId("");
     setIsNew(true);
   }
@@ -963,15 +1184,15 @@ function OwnerMenuPage({ onNavigate }) {
   return <section className="ops-owner-menus">
     <PageTitle title="메뉴 관리" lead="메뉴를 저장하면 공개돼요. 카페가 아직 공개되지 않았다면 카페 공개 후 고객에게 보여요." action={<div className="ops-toolbar-inline">{managedCafes.length > 0 && <Select label="메뉴를 관리할 카페" value={selectedCafeId} onChange={selectCafe} options={managedCafes.map((cafe) => ({ value: cafe.id, label: cafe.name }))} />}<button className="ops-button-primary" onClick={startNewMenu} disabled={!selectedCafe}><Icon name="plus" size={16} />메뉴 추가</button></div>} />
     <ErrorLine error={error} onRetry={() => setRevision((value) => value + 1)} />
-    {loading ? <LoadingLine label="카페 메뉴를 불러오고 있어요…" /> : managedCafes.length ? <div className="ops-member-layout ops-menu-layout">
+    {loading && !cafes.length ? <LoadingLine label="카페 메뉴를 불러오고 있어요…" /> : managedCafes.length ? <div className="ops-member-layout ops-menu-layout">
       <section className="ops-list-panel"><div className="ops-panel-head"><strong>{selectedCafe?.name || "메뉴 목록"}</strong><span>{menus.length}개</span></div>
         {menus.length ? <div className="ops-table-scroll"><table className="ops-table"><thead><tr><th>메뉴</th><th>가격</th><th>공개 상태</th></tr></thead><tbody>{menus.map((menu) => <tr key={menu.id} className={!isNew && selectedMenuId === menu.id ? "selected" : ""}>
-          <td data-label="메뉴"><button className="ops-row-name" aria-pressed={!isNew && selectedMenuId === menu.id} onClick={() => { setIsNew(false); setSelectedMenuId(menu.id); }}><strong>{menu.name}</strong><small>{menu.category || "분류 미등록"}</small></button></td>
+          <td data-label="메뉴"><button className="ops-row-name" aria-pressed={!isNew && selectedMenuId === menu.id} onClick={() => { createdMenuId.current = ""; setIsNew(false); setSelectedMenuId(menu.id); }}><strong>{menu.name}</strong><small>{menu.category || "분류 미등록"}</small></button></td>
           <td data-label="가격">{menu.price === null ? "가격 미등록" : formatKrw(menu.price)}</td>
           <td data-label="공개 상태"><Badge status={menu.status} /></td>
         </tr>)}</tbody></table></div> : <Empty title="등록한 메뉴가 없어요" body="메뉴 이름과 설명을 입력해 보세요. 공개 카페는 저장 후 고객에게 바로 보여요." action={startNewMenu} actionLabel="첫 메뉴 등록" />}
       </section>
-      {(isNew || selectedMenu) && <OwnerMenuEditor key={`${isNew ? "new" : selectedMenu?.id}-${selectedCafeId}`} menu={isNew ? null : selectedMenu} cafe={selectedCafe} onSave={saveMenu} onDelete={deleteMenu} />}
+      {(isNew || selectedMenu) && <OwnerMenuEditor key={selectedCafeId} menu={isNew ? null : selectedMenu} cafe={selectedCafe} onSave={saveMenu} onDelete={deleteMenu} />}
     </div> : <Empty title="먼저 카페 관리 권한을 승인받아 주세요" body="관리 권한이 활성화되면 해당 카페의 메뉴를 등록할 수 있어요." action={() => onNavigate("cafes")} actionLabel="내 카페 보기" />}
   </section>;
 }
@@ -1024,7 +1245,7 @@ function OwnerCafeEditor({ cafe, onSaved, onManageBeans }) {
     setPhotoError("");
     setTableCount(cafe.tableCount ?? "");
     setCrowdMultiplier(String(cafe.crowdMultiplier || 2));
-  }, [cafe.id, cafe.updatedAt, cafe.pendingProfileChange?.id, cafe.pendingProfileChange?.updatedAt]);
+  }, [cafe.id, cafe.pendingProfileChange?.id, cafe.pendingProfileChange?.updatedAt]);
 
   function selectCafePhotos(event) {
     const selected = [...(event.target.files || [])];
@@ -1098,7 +1319,7 @@ function OwnerCafeEditor({ cafe, onSaved, onManageBeans }) {
   return <div className="ops-owner-editor">
     <div className="ops-detail-head"><div><h2>{cafe.name}</h2><p>{cafe.category || "카카오 장소"} · {cafe.address}</p></div><Badge status={cafe.membershipStatus} /></div>
     <div className="ops-owner-status"><Badge status={cafe.status} /><span>{canManage ? cafe.pendingProfileChange ? "정보 변경 요청을 검토 중이에요. 승인 전까지 현재 공개 정보가 유지돼요." : cafe.status === "published" ? "카페가 고객 화면에 공개돼요." : "점주 승인은 완료됐어요. 카페 공개 검토를 기다리고 있어요." : "관리자 승인 후 카페 정보와 원두를 관리할 수 있어요."}</span></div>
-    <div className="ops-facts ops-owner-facts"><div><span>장소 주소</span><strong>{cafe.roadAddress || cafe.address || "미등록"}</strong></div><div><span>전화번호</span><strong>{cafe.phone || "미등록"}</strong></div><div><span>장소 ID</span><strong>{cafe.kakaoPlaceId}</strong></div>{cafe.placeUrl && <div><span>위치 확인</span><strong><a href={cafe.placeUrl} target="_blank" rel="noreferrer">지도에서 열기</a></strong></div>}</div>
+    <div className="ops-facts ops-owner-facts"><div><span>장소 주소</span><strong>{cafe.roadAddress || cafe.address || "미등록"}</strong></div><div><span>전화번호</span><strong>{cafe.phone || "미등록"}</strong></div><div><span>장소 ID</span><strong>{cafe.kakaoPlaceId}</strong></div>{safeExternalHttpUrl(cafe.placeUrl) && <div><span>위치 확인</span><strong><a href={safeExternalHttpUrl(cafe.placeUrl)} target="_blank" rel="noreferrer">지도에서 열기</a></strong></div>}</div>
     <form className="ops-detail-section ops-crowd-settings" onSubmit={saveCrowdSettings}>
       <div className="ops-section-heading"><h3>혼잡도 표시 기준</h3><span>저장 후 바로 적용</span></div>
       <p>테이블 수를 등록한 카페만 위치 기반 혼잡도를 표시해요. 비워두면 위치 신호는 제외하고 최근 현장 제보만 표시해요. 등록 시 테이블 수 × 기준 인원을 혼잡 기준으로 사용합니다.</p>
@@ -1138,6 +1359,7 @@ function OwnerBeanPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
+  const createdBeanId = useRef("");
   const selectedBean = beans.find((bean) => bean.id === selectedBeanId) || null;
   const managedCafes = cafes.filter((cafe) => cafe.membershipStatus === "active");
   const selectedCafe = managedCafes.find((cafe) => cafe.id === selectedCafeId) || null;
@@ -1155,12 +1377,16 @@ function OwnerBeanPage() {
       const activeCafeRows = cafeRows.filter((cafe) => cafe.membershipStatus === "active");
       setSelectedCafeId((current) => activeCafeRows.some((cafe) => cafe.id === current) ? current : activeCafeRows[0]?.id || "");
       setSelectedBeanId((current) => beanRows.some((bean) => bean.id === current) ? current : beanRows[0]?.id || "");
+      if (createdBeanId.current && beanRows.some((bean) => String(bean.id) === createdBeanId.current)) {
+        createdBeanId.current = "";
+        setIsNew(false);
+      }
     }).catch((requestError) => { if (!cancelled) setError(requestError.message); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [revision]);
 
-  function startNewBean() { setIsNew(true); setSelectedBeanId(""); }
+  function startNewBean() { createdBeanId.current = ""; setIsNew(true); setSelectedBeanId(""); }
 
   async function saveBean(form) {
     setError("");
@@ -1168,8 +1394,8 @@ function OwnerBeanPage() {
       if (isNew) {
         if (!selectedCafeId) throw new Error("먼저 원두를 연결할 카페를 선택해 주세요.");
         const { bean } = await apiRequest(`/owner/cafes/${selectedCafeId}/beans`, { method: "POST", body: form });
+        createdBeanId.current = String(bean.id);
         setSelectedBeanId(bean.id);
-        setIsNew(false);
       } else if (selectedBean) {
         await apiRequest(`/owner/beans/${selectedBean.id}`, { method: "PATCH", body: form });
       }
@@ -1190,11 +1416,11 @@ function OwnerBeanPage() {
   const relationship = selectedBean?.cafes?.find((cafe) => cafe.id === selectedCafeId);
   return <section><PageTitle title="상품 관리" lead="원두와 콜드브루 원액 정보를 작성해 관리 카페에 연결해요." action={<div className="ops-toolbar-inline"><Select label="연결할 카페" value={selectedCafeId} onChange={setSelectedCafeId} options={managedCafes.map((cafe) => ({ value: cafe.id, label: cafe.name }))} /><button className="ops-button-primary" onClick={startNewBean} disabled={!managedCafes.length}><Icon name="plus" size={16} />상품 추가</button></div>} />
     <ErrorLine error={error} onRetry={() => setRevision((value) => value + 1)} />
-    {loading ? <LoadingLine label="내 상품을 불러오고 있어요…" /> : cafes.length ? <div className="ops-member-layout"><section className="ops-list-panel"><div className="ops-panel-head"><strong>내 상품</strong><span>{beans.length}종</span></div>{beans.length ? <div className="ops-table-scroll"><table className="ops-table"><thead><tr><th>상품</th><th>카페 연결</th><th>가격</th><th>공개</th></tr></thead><tbody>{beans.map((bean) => {
+    {loading && !cafes.length ? <LoadingLine label="내 상품을 불러오고 있어요…" /> : cafes.length ? <div className="ops-member-layout"><section className="ops-list-panel"><div className="ops-panel-head"><strong>내 상품</strong><span>{beans.length}종</span></div>{beans.length ? <div className="ops-table-scroll"><table className="ops-table"><thead><tr><th>상품</th><th>카페 연결</th><th>가격</th><th>공개</th></tr></thead><tbody>{beans.map((bean) => {
       const link = bean.cafes?.find((cafe) => cafe.id === selectedCafeId);
-      return <tr key={bean.id} className={!isNew && selectedBeanId === bean.id ? "selected" : ""}><td data-label="상품"><button className="ops-row-name" onClick={() => { setIsNew(false); setSelectedBeanId(bean.id); }}><strong>{bean.name}</strong><small>{bean.productType === "cold_brew" ? "콜드브루 원액" : "원두"} · {bean.roaster || "로스터리 미등록"}</small></button></td><td data-label="카페 연결">{link ? statusLabel(link.linkStatus) : "미연결"}</td><td data-label="가격">{formatKrw(bean.price)}</td><td data-label="공개"><Badge status={bean.status} /></td></tr>;
+      return <tr key={bean.id} className={!isNew && selectedBeanId === bean.id ? "selected" : ""}><td data-label="상품"><button className="ops-row-name" onClick={() => { createdBeanId.current = ""; setIsNew(false); setSelectedBeanId(bean.id); }}><strong>{bean.name}</strong><small>{bean.productType === "cold_brew" ? "콜드브루 원액" : "원두"} · {bean.roaster || "로스터리 미등록"}</small></button></td><td data-label="카페 연결">{link ? statusLabel(link.linkStatus) : "미연결"}</td><td data-label="가격">{formatKrw(bean.price)}</td><td data-label="공개"><Badge status={bean.status} /></td></tr>;
     })}</tbody></table></div> : <Empty title={managedCafes.length ? "등록한 상품이 없어요" : "카페 관리 승인 대기 중이에요"} body={managedCafes.length ? "상품 추가를 눌러 설명, 향미, 용량과 가격을 입력해 주세요." : "관리 권한이 승인되면 상품을 등록하고 카페에 연결할 수 있어요."} action={managedCafes.length ? startNewBean : undefined} actionLabel={managedCafes.length ? "첫 상품 등록" : undefined} />}</section>
-      {(isNew || selectedBean) && <OwnerBeanEditor key={`${isNew ? "new" : selectedBean?.id}-${selectedCafeId}`} bean={isNew ? null : selectedBean} cafe={selectedCafe} relationship={relationship} onSave={saveBean} onToggleLink={setLink} />}
+      {(isNew || selectedBean) && <OwnerBeanEditor key={selectedCafeId} bean={isNew ? null : selectedBean} cafe={selectedCafe} relationship={relationship} onSave={saveBean} onToggleLink={setLink} />}
     </div> : <Empty title="먼저 관리할 카페를 신청해 주세요" body="카페가 연결되면 그 카페의 원두를 등록할 수 있어요." action={() => { window.location.href = "/owner/cafes"; }} actionLabel="내 카페로 이동" />}
   </section>;
 }
@@ -1249,6 +1475,7 @@ function OwnerReservationPage() {
 
 function OwnerMenuEditor({ menu, cafe, onSave, onDelete }) {
   const fileInputRef = useRef(null);
+  const previousMenuId = useRef(menu?.id || "");
   const [form, setForm] = useState({ name: "", category: "", description: "", price: "" });
   const [photo, setPhoto] = useState(null);
   const [removePhoto, setRemovePhoto] = useState(false);
@@ -1259,13 +1486,15 @@ function OwnerMenuEditor({ menu, cafe, onSave, onDelete }) {
   const [photoError, setPhotoError] = useState("");
 
   useEffect(() => {
+    const createdTransition = !previousMenuId.current && Boolean(menu?.id);
+    previousMenuId.current = menu?.id || "";
     setForm(menu ? {
       name: menu.name || "", category: menu.category || "", description: menu.description || "",
       price: menu.price ?? "",
     } : { name: "", category: "", description: "", price: "" });
     setPhoto(null);
     setRemovePhoto(false);
-    setSaved(false);
+    if (!createdTransition) setSaved(false);
     setError("");
     setPhotoError("");
   }, [menu?.id]);
@@ -1355,25 +1584,28 @@ function OwnerMenuEditor({ menu, cafe, onSave, onDelete }) {
           {photoError && <p className="ops-business-document-error" role="alert">{photoError}</p>}
       </div>
       <ErrorLine error={error} />{saved && <p className="ops-form-success" role="status">{cafe?.status === "published" ? "저장했어요. 고객 화면에 바로 반영됐어요." : "저장했어요. 카페가 공개된 뒤 고객에게 보여요."}</p>}
-      <div className="ops-action-row">{menu && <button type="button" className="ops-button-secondary" onClick={removeMenu} disabled={busy}>메뉴 삭제</button>}<button className="ops-button-primary" disabled={busy || !cafe}>{busy ? "저장 중…" : menu ? "변경 내용 저장" : "메뉴 저장"}</button></div>
+      <div className="ops-action-row">{menu && <button type="button" className="ops-button-secondary" onClick={removeMenu} disabled={busy}>메뉴 삭제</button>}<button className="ops-button-primary" disabled={busy || !cafe || (saved && !menu)}>{busy ? "저장 중…" : menu ? "변경 내용 저장" : "메뉴 저장"}</button></div>
     </form>
   </aside>;
 }
 
 function OwnerBeanEditor({ bean, cafe, relationship, onSave, onToggleLink }) {
   const emptyForm = { name: "", productType: "beans", roaster: "", description: "", aroma: "", flavor: "", notes: "", origin: "", process: "", roastProfile: "", weightGrams: "", volumeMl: "", price: "", image: "" };
+  const previousBeanId = useRef(bean?.id || "");
   const [form, setForm] = useState(emptyForm);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
+    const createdTransition = !previousBeanId.current && Boolean(bean?.id);
+    previousBeanId.current = bean?.id || "";
     setForm(bean ? {
       name: bean.name || "", productType: bean.productType || "beans", roaster: bean.roaster || "",
       description: bean.description || "", aroma: bean.aroma || "", flavor: bean.flavor || "", notes: bean.notes || "", origin: bean.origin || "",
       process: bean.process || "", roastProfile: bean.roastProfile || "", weightGrams: bean.weightGrams ?? "",
       volumeMl: bean.volumeMl ?? "", price: bean.price ?? "", image: bean.image || "",
     } : emptyForm);
-    setSaved(false);
+    if (!createdTransition) setSaved(false);
     setError("");
   }, [bean?.id]);
 
@@ -1408,7 +1640,7 @@ function OwnerBeanEditor({ bean, cafe, relationship, onSave, onToggleLink }) {
       <Field label="가격(원)" type="number" min={0} max={100000000} value={form.price} onChange={change("price")} placeholder="가격 미등록" hint="가격을 입력하면 고객이 장바구니에 담아 현장 수령을 예약할 수 있어요." />
       <Field label="상품 이미지 주소" value={form.image} onChange={change("image")} placeholder="https://..." hint="선택 항목 · 공개 이미지의 HTTPS 주소를 입력해요." />
       <ErrorLine error={error} />{saved && <p className="ops-form-success" role="status">저장했어요. 상품 수정은 관리자 검토 후 다시 공개돼요.</p>}
-      <button className="ops-button-primary ops-button-wide" disabled={busy}>{busy ? "저장 중…" : bean ? "상품 정보 저장" : "상품 초안 저장"}</button>
+      <button className="ops-button-primary ops-button-wide" disabled={busy || (saved && !bean)}>{busy ? "저장 중…" : bean ? "상품 정보 저장" : "상품 초안 저장"}</button>
     </form>
     {bean && <div className="ops-link-control"><div><strong>{cafe?.name || "선택한 카페"} 연결</strong><small>{relationship?.linkStatus === "active" ? "고객 화면에 연결돼 있어요." : relationship?.linkStatus === "pending" ? "관리자 검토를 기다리고 있어요." : "이 카페에 원두를 연결해 주세요."}</small></div><button className="ops-button-secondary" onClick={onToggleLink}>{relationship && relationship.linkStatus !== "inactive" ? relationship.linkStatus === "pending" ? "연결 요청 취소" : "연결 해제" : "연결 요청"}</button></div>}
   </aside>;
