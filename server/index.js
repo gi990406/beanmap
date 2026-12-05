@@ -1321,6 +1321,12 @@ async function handleApi(req, res) {
   if (path === "/api/places/search" && req.method === "GET") {
     const apiKey = String(process.env.KAKAO_REST_API_KEY || "").trim();
     if (!apiKey) throw new HttpError(503, "카카오 장소 검색을 설정한 뒤 이용할 수 있어요.");
+    recordAuthRateLimit(
+      `place-search:ip:${clientAddress(req)}`,
+      60,
+      60_000,
+      "검색 요청이 많아요. 잠시 후 다시 시도해 주세요.",
+    );
     const query = requiredText(url.searchParams.get("query"), "검색어", 100);
     const requestedPage = Number(url.searchParams.get("page") || 1);
     if (!Number.isInteger(requestedPage) || requestedPage < 1 || requestedPage > 45) {
