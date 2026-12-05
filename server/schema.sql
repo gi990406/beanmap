@@ -37,6 +37,17 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
   CONSTRAINT auth_sessions_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+CREATE TABLE IF NOT EXISTS customer_preferences (
+  user_id BIGINT UNSIGNED NOT NULL,
+  coffee_tastes JSON NOT NULL,
+  cafe_atmospheres JSON NOT NULL,
+  completed TINYINT(1) NOT NULL DEFAULT 0,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id),
+  CONSTRAINT customer_preferences_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 CREATE TABLE IF NOT EXISTS cafes (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   kakao_place_id VARCHAR(64) NOT NULL,
@@ -145,6 +156,46 @@ CREATE TABLE IF NOT EXISTS cafe_images (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (cafe_id, image_position),
   CONSTRAINT cafe_images_cafe_fk FOREIGN KEY (cafe_id) REFERENCES cafes (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS cafe_banner_ads (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  cafe_id BIGINT UNSIGNED NOT NULL,
+  requested_by BIGINT UNSIGNED NOT NULL,
+  image_mime_type VARCHAR(100) NOT NULL,
+  image_width SMALLINT UNSIGNED NOT NULL,
+  image_height SMALLINT UNSIGNED NOT NULL,
+  image_content MEDIUMBLOB NOT NULL,
+  status ENUM('pending', 'approved', 'rejected', 'inactive') NOT NULL DEFAULT 'pending',
+  review_note VARCHAR(500) NOT NULL DEFAULT '',
+  reviewed_by BIGINT UNSIGNED NULL,
+  requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  reviewed_at TIMESTAMP NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY cafe_banner_ads_review_queue (status, requested_at),
+  KEY cafe_banner_ads_cafe_status (cafe_id, status, id),
+  KEY cafe_banner_ads_requester (requested_by, requested_at),
+  CONSTRAINT cafe_banner_ads_cafe_fk FOREIGN KEY (cafe_id) REFERENCES cafes (id) ON DELETE CASCADE,
+  CONSTRAINT cafe_banner_ads_requester_fk FOREIGN KEY (requested_by) REFERENCES users (id) ON DELETE RESTRICT,
+  CONSTRAINT cafe_banner_ads_reviewer_fk FOREIGN KEY (reviewed_by) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS customer_reviews (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id BIGINT UNSIGNED NOT NULL,
+  target_type ENUM('cafe', 'bean', 'menu') NOT NULL,
+  target_id VARCHAR(64) NOT NULL,
+  target_name VARCHAR(180) NOT NULL,
+  rating TINYINT UNSIGNED NOT NULL,
+  content VARCHAR(1000) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY customer_reviews_user_target_unique (user_id, target_type, target_id),
+  KEY customer_reviews_target_latest (target_type, target_id, created_at, id),
+  CONSTRAINT customer_reviews_rating_check CHECK (rating BETWEEN 1 AND 5),
+  CONSTRAINT customer_reviews_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS cafe_profile_change_images (

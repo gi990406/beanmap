@@ -13,8 +13,15 @@ const ownerDocumentMimeTypes = new Set(["image/jpeg", "image/png", "image/webp",
 const cafeMenuPhotoMimeTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
 const cafeProfilePhotoMaxBytes = 2 * 1024 * 1024;
 const cafeProfilePhotoLimit = 5;
+const cafeBannerAdMaxBytes = 5 * 1024 * 1024;
+const cafeBannerAdMinimumWidth = 600;
+const cafeBannerAdMaximumWidth = 12000;
+const cafeBannerAdMaximumHeight = 6000;
+const cafeBannerAdMinimumAspectRatio = 2;
 const crowdReportRadiusMeters = 100;
 const crowdLocationAccuracyMeters = 50;
+const customerCoffeeTasteIds = new Set(["nutty", "chocolate", "fruity", "floral", "sweet", "bold"]);
+const customerCafeAtmosphereIds = new Set(["quiet", "work", "conversation", "cozy", "spacious", "natural"]);
 const allowedOrigins = new Set((process.env.WEB_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173")
   .split(",").map((origin) => origin.trim()).filter(Boolean));
 const cookieSecure = process.env.COOKIE_SECURE === "true";
@@ -305,10 +312,41 @@ function optionalText(value, label, maxLength = 500) {
   return text;
 }
 
+function optionalHttpUrl(value, label, maxLength = 1000) {
+  const text = optionalText(value, label, maxLength);
+  if (!text) return "";
+  let parsed;
+  try {
+    parsed = new URL(text);
+  } catch {
+    throw new HttpError(400, `${label}은(는) http 또는 https 주소여야 해요.`);
+  }
+  if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname) {
+    throw new HttpError(400, `${label}은(는) http 또는 https 주소여야 해요.`);
+  }
+  return parsed.href;
+}
+
 function jsonValue(value, fallback = null) {
   if (value === null || value === undefined || value === "") return fallback;
   if (typeof value !== "string") return value;
   try { return JSON.parse(value); } catch { return fallback; }
+}
+
+function mapCustomerPreferences(row) {
+  return {
+    coffeeTastes: jsonValue(row?.coffee_tastes, []),
+    cafeAtmospheres: jsonValue(row?.cafe_atmospheres, []),
+    completed: Boolean(row?.completed),
+    updatedAt: row?.updated_at || null,
+  };
+}
+
+function preferenceIds(value, allowedIds, label) {
+  if (!Array.isArray(value) || value.length > 3) throw new HttpError(400, `${label}은(는) 최대 3개까지 선택해 주세요.`);
+  const selected = [...new Set(value.map((item) => String(item)))];
+  if (selected.some((id) => !allowedIds.has(id))) throw new HttpError(400, `${label} 선택을 확인해 주세요.`);
+  return selected;
 }
 
 function mapCafe(row, extra = {}) {
@@ -334,6 +372,79 @@ function mapCafe(row, extra = {}) {
     updatedAt: row.updated_at,
     ...extra,
   };
+}
+
+function mapBannerAd(row) {
+  const id = String(row.banner_id ?? row.id);
+  const banner = {
+    id,
+    cafeId: String(row.cafe_id ?? row.id),
+    cafeName: row.cafe_name || row.place_name || "",
+    cafeAddress: row.cafe_address || row.address || "",
+    status: row.ad_status || row.status,
+    reviewNote: row.review_note || "",
+    imageWidth: Number(row.image_width),
+    imageHeight: Number(row.image_height),
+    imageUrl: "/api/banner-images/" + id,
+    requestedAt: row.requested_at || null,
+    reviewedAt: row.reviewed_at || null,
+  };
+  if (row.requester_name !== undefined) {
+    banner.requester = {
+      id: String(row.requested_by),
+      name: row.requester_name,
+      email: row.requester_email || "",
+    };
+  }
+  return banner;
+}
+
+function mapCustomerReview(row) {
+  return {
+    id: String(row.id),
+    reviewerName: row.display_name || "BEANMAP 회원",
+    targetType: row.target_type,
+    targetId: String(row.target_id),
+    targetName: row.target_name || "",
+    rating: Number(row.rating),
+    content: row.content,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+async function resolveReviewTarget(targetType, targetId, fallbackName = "") {
+  if (!["cafe", "bean", "menu"].includes(targetType)) throw new HttpError(400, "리뷰 종류를 확인해 주세요.");
+  const id = requiredText(targetId, "리뷰 대상", 64);
+  if (targetType === "cafe") {
+    if (!/^\d{1,64}$/.test(id)) throw new HttpError(400, "카페 장소 정보를 확인해 주세요.");
+    const [rows] = await pool.execute("SELECT place_name FROM cafes WHERE kakao_place_id = ? LIMIT 1", [id]);
+    return { targetType, targetId: id, targetName: rows[0]?.place_name || requiredText(fallbackName, "카페 이름", 180) };
+  }
+
+  const targetIdNumber = positiveId(id, targetType === "bean" ? "원두" : "메뉴");
+  if (targetType === "bean") {
+    const [rows] = await pool.execute(
+      "SELECT b.name FROM beans b WHERE b.id = ? AND b.status = 'published' " +
+      "AND EXISTS (SELECT 1 FROM cafe_beans cb JOIN cafes c ON c.id = cb.cafe_id " +
+      "JOIN cafe_memberships cm ON cm.cafe_id = c.id AND cm.status = 'active' " +
+      "JOIN users owner ON owner.id = cm.user_id AND owner.status = 'active' " +
+      "WHERE cb.bean_id = b.id AND cb.status = 'active' AND c.status = 'published') LIMIT 1",
+      [targetIdNumber],
+    );
+    if (!rows[0]) throw new HttpError(404, "공개된 원두 또는 콜드브루를 찾지 못했어요.");
+    return { targetType, targetId: String(targetIdNumber), targetName: rows[0].name };
+  }
+
+  const [rows] = await pool.execute(
+    "SELECT m.name FROM cafe_menus m JOIN cafes c ON c.id = m.cafe_id " +
+    "WHERE m.id = ? AND m.status = 'published' AND c.status = 'published' " +
+    "AND EXISTS (SELECT 1 FROM cafe_memberships cm JOIN users owner ON owner.id = cm.user_id AND owner.status = 'active' " +
+    "WHERE cm.cafe_id = c.id AND cm.status = 'active') LIMIT 1",
+    [targetIdNumber],
+  );
+  if (!rows[0]) throw new HttpError(404, "공개된 카페 메뉴를 찾지 못했어요.");
+  return { targetType, targetId: String(targetIdNumber), targetName: rows[0].name };
 }
 
 function mapCafeMenu(row) {
@@ -836,6 +947,19 @@ async function registerUser({ email, password, name, role = "customer" }, connec
     if (!/[\p{P}\p{S}]/u.test(password)) {
       throw new HttpError(400, "특수문자를 1개 이상 포함해 주세요.");
     }
+  } else if (role === "customer") {
+    if (password.length < 8 || password.length > 12) {
+      throw new HttpError(400, "비밀번호는 8~12자로 입력해 주세요.");
+    }
+    if (!/[A-Za-z]/.test(password)) {
+      throw new HttpError(400, "영문을 1개 이상 포함해 주세요.");
+    }
+    if (!/[0-9]/.test(password)) {
+      throw new HttpError(400, "숫자를 1개 이상 포함해 주세요.");
+    }
+    if (!/[\p{P}\p{S}]/u.test(password)) {
+      throw new HttpError(400, "특수문자를 1개 이상 포함해 주세요.");
+    }
   } else if (password.length < 12 || password.length > 200) {
     throw new HttpError(400, "비밀번호는 12자 이상 입력해 주세요.");
   }
@@ -1109,6 +1233,29 @@ async function handleApi(req, res) {
     })) });
   }
 
+  if (path === "/api/banners" && req.method === "GET") {
+    const [rows] = await pool.execute(
+      "SELECT c.*, a.id AS banner_id, a.cafe_id AS banner_cafe_id, a.status AS ad_status, a.image_width, a.image_height, a.requested_at, a.reviewed_at " +
+      "FROM cafe_banner_ads a JOIN cafes c ON c.id = a.cafe_id " +
+      "WHERE a.status = 'approved' AND c.status = 'published' " +
+      "AND EXISTS (SELECT 1 FROM cafe_memberships cm JOIN users u ON u.id = cm.user_id AND u.status = 'active' WHERE cm.cafe_id = c.id AND cm.status = 'active') " +
+      "AND NOT EXISTS (SELECT 1 FROM cafe_banner_ads newer WHERE newer.cafe_id = a.cafe_id AND newer.status = 'approved' AND newer.id > a.id) " +
+      "ORDER BY a.reviewed_at DESC, a.id DESC LIMIT 12",
+    );
+    const cafeIds = rows.map((row) => row.id);
+    const beans = await cafeBeans(cafeIds, { publicOnly: true });
+    const menus = await cafeMenus(cafeIds, { publicOnly: true });
+    const images = await cafeImageLists(cafeIds);
+    return json(res, 200, { banners: rows.map((row) => ({
+      ...mapBannerAd(row),
+      cafe: mapCafe(row, {
+        beans: beans.get(String(row.id)) || [],
+        menus: menus.get(String(row.id)) || [],
+        images: images.get(String(row.id)) || [],
+      }),
+    })) });
+  }
+
   const publicCafeMatch = path.match(/^\/api\/cafes\/(\d+)$/);
   if (publicCafeMatch && req.method === "GET") {
     return json(res, 200, { cafe: await publicCafeById(positiveId(publicCafeMatch[1], "카페")) });
@@ -1155,6 +1302,130 @@ async function handleApi(req, res) {
   }
 
   const user = await sessionUser(req);
+
+  const bannerImageMatch = path.match(/^\/api\/banner-images\/(\d+)$/);
+  if (bannerImageMatch && req.method === "GET") {
+    const bannerId = positiveId(bannerImageMatch[1], "배너 광고");
+    const [rows] = await pool.execute(
+      "SELECT ad.cafe_id, ad.status, ad.image_mime_type, ad.image_content, c.status AS cafe_status, " +
+      "EXISTS (SELECT 1 FROM cafe_memberships cm JOIN users u ON u.id = cm.user_id AND u.status = 'active' " +
+      "WHERE cm.cafe_id = c.id AND cm.status = 'active') AS has_active_owner " +
+      "FROM cafe_banner_ads ad JOIN cafes c ON c.id = ad.cafe_id WHERE ad.id = ? LIMIT 1",
+      [bannerId],
+    );
+    const image = rows[0];
+    if (!image?.image_content) throw new HttpError(404, "배너 이미지를 찾지 못했어요.");
+    const isPublic = image.status === "approved" && image.cafe_status === "published" && Boolean(image.has_active_owner);
+    if (!isPublic) {
+      if (user?.role === "admin") {
+        requireRole(user, "admin");
+      } else if (user?.role === "owner") {
+        await requireOwnerMembership(user.id, Number(image.cafe_id));
+      } else {
+        throw new HttpError(404, "배너 이미지를 찾지 못했어요.");
+      }
+    }
+    res.writeHead(200, {
+      "Content-Type": image.image_mime_type,
+      "Content-Length": image.image_content.length,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+    });
+    return res.end(image.image_content);
+  }
+
+  if (path === "/api/reviews" && req.method === "GET") {
+    const targetType = String(url.searchParams.get("targetType") || "");
+    const targetId = String(url.searchParams.get("targetId") || "");
+    const target = await resolveReviewTarget(targetType, targetId, url.searchParams.get("targetName") || "");
+    const [[summary]] = await pool.execute(
+      "SELECT COUNT(*) AS review_count, AVG(r.rating) AS average_rating " +
+      "FROM customer_reviews r JOIN users reviewer ON reviewer.id = r.user_id AND reviewer.status = 'active' " +
+      "WHERE r.target_type = ? AND r.target_id = ?",
+      [target.targetType, target.targetId],
+    );
+    const [rows] = await pool.execute(
+      "SELECT r.*, reviewer.display_name FROM customer_reviews r " +
+      "JOIN users reviewer ON reviewer.id = r.user_id AND reviewer.status = 'active' " +
+      "WHERE r.target_type = ? AND r.target_id = ? ORDER BY r.updated_at DESC, r.id DESC LIMIT 50",
+      [target.targetType, target.targetId],
+    );
+    let myReview = null;
+    if (user?.role === "customer") {
+      const [ownRows] = await pool.execute(
+        "SELECT r.*, reviewer.display_name FROM customer_reviews r " +
+        "JOIN users reviewer ON reviewer.id = r.user_id " +
+        "WHERE r.user_id = ? AND r.target_type = ? AND r.target_id = ? LIMIT 1",
+        [user.id, target.targetType, target.targetId],
+      );
+      if (ownRows[0]) myReview = mapCustomerReview(ownRows[0]);
+    }
+    return json(res, 200, {
+      target,
+      summary: {
+        count: Number(summary.review_count || 0),
+        average: summary.average_rating === null ? 0 : Number(Number(summary.average_rating).toFixed(1)),
+      },
+      reviews: rows.map((row) => mapCustomerReview(row)),
+      myReview,
+    });
+  }
+
+  if (path === "/api/reviews" && req.method === "POST") {
+    requireRole(user, "customer");
+    const body = await requestBody(req, 16 * 1024);
+    const target = await resolveReviewTarget(
+      String(body.targetType || ""),
+      String(body.targetId || ""),
+      String(body.targetName || ""),
+    );
+    const rating = Number(body.rating);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new HttpError(400, "별점은 1~5점으로 선택해 주세요.");
+    const content = requiredText(body.content, "리뷰 내용", 1000);
+    if (content.length < 5) throw new HttpError(400, "리뷰는 5자 이상 적어 주세요.");
+    await pool.execute(
+      "INSERT INTO customer_reviews (user_id, target_type, target_id, target_name, rating, content) VALUES (?, ?, ?, ?, ?, ?) " +
+      "ON DUPLICATE KEY UPDATE target_name = VALUES(target_name), rating = VALUES(rating), content = VALUES(content)",
+      [user.id, target.targetType, target.targetId, target.targetName, rating, content],
+    );
+    const [rows] = await pool.execute(
+      "SELECT r.*, reviewer.display_name FROM customer_reviews r " +
+      "JOIN users reviewer ON reviewer.id = r.user_id " +
+      "WHERE r.user_id = ? AND r.target_type = ? AND r.target_id = ? LIMIT 1",
+      [user.id, target.targetType, target.targetId],
+    );
+    return json(res, 200, { review: mapCustomerReview(rows[0]) });
+  }
+
+  if (path === "/api/my/preferences" && req.method === "GET") {
+    requireRole(user, "customer");
+    const [rows] = await pool.execute(
+      "SELECT coffee_tastes, cafe_atmospheres, completed, updated_at FROM customer_preferences WHERE user_id = ? LIMIT 1",
+      [user.id],
+    );
+    return json(res, 200, { preferences: mapCustomerPreferences(rows[0]) });
+  }
+
+  if (path === "/api/my/preferences" && req.method === "PATCH") {
+    requireRole(user, "customer");
+    const body = await requestBody(req, 8 * 1024);
+    if (typeof body.completed !== "boolean") throw new HttpError(400, "취향 설정 상태를 확인해 주세요.");
+    const coffeeTastes = preferenceIds(body.coffeeTastes, customerCoffeeTasteIds, "커피 취향");
+    const cafeAtmospheres = preferenceIds(body.cafeAtmospheres, customerCafeAtmosphereIds, "카페 분위기");
+    await pool.execute(
+      `INSERT INTO customer_preferences (user_id, coffee_tastes, cafe_atmospheres, completed)
+       VALUES (?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE coffee_tastes = VALUES(coffee_tastes), cafe_atmospheres = VALUES(cafe_atmospheres),
+         completed = VALUES(completed)`,
+      [user.id, JSON.stringify(coffeeTastes), JSON.stringify(cafeAtmospheres), body.completed],
+    );
+    const [rows] = await pool.execute(
+      "SELECT coffee_tastes, cafe_atmospheres, completed, updated_at FROM customer_preferences WHERE user_id = ? LIMIT 1",
+      [user.id],
+    );
+    return json(res, 200, { preferences: mapCustomerPreferences(rows[0]) });
+  }
 
   if (path === "/api/reservations" && req.method === "POST") {
     requireRole(user, "customer");
@@ -2005,10 +2276,15 @@ async function handleApi(req, res) {
     const menuId = positiveId(adminCafeMenuMatch[2], "메뉴");
     const body = await requestBody(req);
     if (!["published", "hidden"].includes(body.status)) throw new HttpError(400, "메뉴 공개 상태를 확인해 주세요.");
-    const [currentRows] = await pool.execute("SELECT id FROM cafe_menus WHERE id = ? AND cafe_id = ? LIMIT 1", [menuId, cafeId]);
-    if (!currentRows.length) throw new HttpError(404, "메뉴를 찾지 못했어요.");
-    await pool.execute("UPDATE cafe_menus SET status = ? WHERE id = ? AND cafe_id = ?", [body.status, menuId, cafeId]);
-    const [rows] = await pool.execute("SELECT * FROM cafe_menus WHERE id = ?", [menuId]);
+    await pool.execute(
+      "UPDATE cafe_menus SET status = ? WHERE id = ? AND cafe_id = ? AND status <> 'inactive'",
+      [body.status, menuId, cafeId],
+    );
+    const [rows] = await pool.execute(
+      "SELECT * FROM cafe_menus WHERE id = ? AND cafe_id = ? AND status <> 'inactive' LIMIT 1",
+      [menuId, cafeId],
+    );
+    if (!rows[0]) throw new HttpError(404, "메뉴를 찾지 못했어요.");
     return json(res, 200, { menu: mapCafeMenu(rows[0]) });
   }
 
@@ -2240,6 +2516,19 @@ async function ensureAdminLoginSchema() {
   if (!indexes.length) await pool.query("CREATE UNIQUE INDEX users_login_id_unique ON users (login_id)");
 }
 
+async function ensureCustomerPreferencesSchema() {
+  await pool.query(`CREATE TABLE IF NOT EXISTS customer_preferences (
+    user_id BIGINT UNSIGNED NOT NULL,
+    coffee_tastes JSON NOT NULL,
+    cafe_atmospheres JSON NOT NULL,
+    completed TINYINT(1) NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id),
+    CONSTRAINT customer_preferences_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
+}
+
 async function ensureOwnerBusinessDocumentSchema() {
   await pool.query(`CREATE TABLE IF NOT EXISTS owner_business_documents (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -2307,6 +2596,56 @@ async function ensureCafeMenusSchema() {
     KEY cafe_menus_public_order (cafe_id, status, sort_order, name),
     CONSTRAINT cafe_menus_cafe_fk FOREIGN KEY (cafe_id) REFERENCES cafes (id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
+}
+
+async function ensureCafeBannerAdsSchema() {
+  const definition = [
+    "CREATE TABLE IF NOT EXISTS cafe_banner_ads (",
+    "  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,",
+    "  cafe_id BIGINT UNSIGNED NOT NULL,",
+    "  requested_by BIGINT UNSIGNED NOT NULL,",
+    "  image_mime_type VARCHAR(100) NOT NULL,",
+    "  image_width SMALLINT UNSIGNED NOT NULL,",
+    "  image_height SMALLINT UNSIGNED NOT NULL,",
+    "  image_content MEDIUMBLOB NOT NULL,",
+    "  status ENUM('pending', 'approved', 'rejected', 'inactive') NOT NULL DEFAULT 'pending',",
+    "  review_note VARCHAR(500) NOT NULL DEFAULT '',",
+    "  reviewed_by BIGINT UNSIGNED NULL,",
+    "  requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,",
+    "  reviewed_at TIMESTAMP NULL,",
+    "  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,",
+    "  PRIMARY KEY (id),",
+    "  KEY cafe_banner_ads_review_queue (status, requested_at),",
+    "  KEY cafe_banner_ads_cafe_status (cafe_id, status, id),",
+    "  KEY cafe_banner_ads_requester (requested_by, requested_at),",
+    "  CONSTRAINT cafe_banner_ads_cafe_fk FOREIGN KEY (cafe_id) REFERENCES cafes (id) ON DELETE CASCADE,",
+    "  CONSTRAINT cafe_banner_ads_requester_fk FOREIGN KEY (requested_by) REFERENCES users (id) ON DELETE RESTRICT,",
+    "  CONSTRAINT cafe_banner_ads_reviewer_fk FOREIGN KEY (reviewed_by) REFERENCES users (id) ON DELETE SET NULL",
+    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+  ].join("\n");
+  await pool.query(definition);
+}
+
+async function ensureCustomerReviewsSchema() {
+  const definition = [
+    "CREATE TABLE IF NOT EXISTS customer_reviews (",
+    "  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,",
+    "  user_id BIGINT UNSIGNED NOT NULL,",
+    "  target_type ENUM('cafe', 'bean', 'menu') NOT NULL,",
+    "  target_id VARCHAR(64) NOT NULL,",
+    "  target_name VARCHAR(180) NOT NULL,",
+    "  rating TINYINT UNSIGNED NOT NULL,",
+    "  content VARCHAR(1000) NOT NULL,",
+    "  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,",
+    "  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,",
+    "  PRIMARY KEY (id),",
+    "  UNIQUE KEY customer_reviews_user_target_unique (user_id, target_type, target_id),",
+    "  KEY customer_reviews_target_latest (target_type, target_id, created_at, id),",
+    "  CONSTRAINT customer_reviews_rating_check CHECK (rating BETWEEN 1 AND 5),",
+    "  CONSTRAINT customer_reviews_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE",
+    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+  ].join("\n");
+  await pool.query(definition);
 }
 
 async function ensureRoadmapSchema() {
