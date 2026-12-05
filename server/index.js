@@ -49,9 +49,61 @@ class HttpError extends Error {
 }
 
 const loginAttempts = new Map();
+const authRateLimitEntriesLimit = 50_000;
+let nextAuthRateLimitCleanupAt = 0;
 const crowdPresence = new Map();
 const crowdPresenceTtlMs = 90_000;
-const crowdPresenceLimit = 50_000;
+const crowdPresenceLimit = 10_000;
+const crowdPresenceRateLimits = new Map();
+
+function clientAddress(req) {
+  const forwardedAddress = process.env.TRUST_PROXY === "true"
+    ? String(req.headers["x-forwarded-for"] || "").split(",").map((value) => value.trim()).filter(Boolean).at(-1)
+    : "";
+  return forwardedAddress || req.socket.remoteAddress || "unknown";
+}
+
+function cleanupAuthRateLimits(now = Date.now()) {
+  if (now < nextAuthRateLimitCleanupAt) return;
+  nextAuthRateLimitCleanupAt = now + 60_000;
+  for (const [key, attempt] of loginAttempts) {
+    if (attempt.resetAt <= now) loginAttempts.delete(key);
+  }
+}
+
+function recordAuthRateLimit(key, limit, windowMs, message) {
+  const now = Date.now();
+  cleanupAuthRateLimits(now);
+  const current = loginAttempts.get(key);
+  if (current && current.resetAt > now && current.count >= limit) throw new HttpError(429, message);
+  const next = current && current.resetAt > now
+    ? { count: current.count + 1, resetAt: current.resetAt }
+    : { count: 1, resetAt: now + windowMs };
+  loginAttempts.delete(key);
+  loginAttempts.set(key, next);
+  while (loginAttempts.size > authRateLimitEntriesLimit) {
+    loginAttempts.delete(loginAttempts.keys().next().value);
+  }
+}
+
+function loginRateLimit(req, loginKey, isAdminLogin) {
+  const address = clientAddress(req);
+  recordAuthRateLimit(`login:ip:${address}`, 60, 15 * 60_000, "이 주소에서 로그인 요청이 많아요. 잠시 후 다시 시도해 주세요.");
+  const role = isAdminLogin ? "admin" : "customer";
+  recordAuthRateLimit(`login:identity:${role}:${address}:${loginKey}`, 10, 15 * 60_000, "로그인 시도가 많아요. 잠시 후 다시 시도해 주세요.");
+}
+
+function clearLoginIdentityLimit(req, loginKey, isAdminLogin) {
+  loginAttempts.delete(`login:identity:${isAdminLogin ? "admin" : "customer"}:${clientAddress(req)}:${loginKey}`);
+}
+
+function registrationIpRateLimit(req) {
+  recordAuthRateLimit(`register:ip:${clientAddress(req)}`, 10, 60 * 60_000, "이 주소에서 회원가입 요청이 많아요. 잠시 후 다시 시도해 주세요.");
+}
+
+function registrationIdentityRateLimit(role, email) {
+  recordAuthRateLimit(`register:identity:${role}:${email}`, 5, 60 * 60_000, "이 이메일의 회원가입 요청이 많아요. 잠시 후 다시 시도해 주세요.");
+}
 
 function removeCrowdPresence(visitorId) {
   const presence = crowdPresence.get(visitorId);
@@ -73,6 +125,35 @@ function storeCrowdPresence(visitorId, placeId, now) {
   }, crowdPresenceTtlMs);
   presence.expiryTimer.unref?.();
   crowdPresence.set(visitorId, presence);
+}
+
+function crowdPresenceRateLimit(req, userId = null, includeIp = true) {
+  const now = Date.now();
+  const limits = [];
+  if (includeIp) {
+    limits.push({ key: `ip:${clientAddress(req)}`, count: 120 });
+  }
+  if (userId !== null) limits.push({ key: `user:${userId}`, count: 12 });
+
+  for (const limit of limits) {
+    const current = crowdPresenceRateLimits.get(limit.key);
+    if (current && current.resetAt > now && current.count >= limit.count) {
+      throw new HttpError(429, "위치 신호 요청이 많아요. 잠시 후 다시 시도해 주세요.");
+    }
+  }
+
+  for (const limit of limits) {
+    const current = crowdPresenceRateLimits.get(limit.key);
+    const next = current && current.resetAt > now
+      ? { count: current.count + 1, resetAt: current.resetAt }
+      : { count: 1, resetAt: now + 60_000 };
+    crowdPresenceRateLimits.delete(limit.key);
+    crowdPresenceRateLimits.set(limit.key, next);
+  }
+
+  while (crowdPresenceRateLimits.size > 20_000) {
+    crowdPresenceRateLimits.delete(crowdPresenceRateLimits.keys().next().value);
+  }
 }
 
 function json(res, status, body, headers = {}) {
@@ -108,12 +189,19 @@ function setCors(req, res) {
 
 function cookies(req) {
   const header = req.headers.cookie || "";
-  return Object.fromEntries(header.split(";").map((part) => {
+  const result = {};
+  for (const part of header.split(";")) {
     const separator = part.indexOf("=");
-    if (separator < 0) return ["", ""];
+    if (separator < 0) continue;
     const name = part.slice(0, separator).trim();
-    return [name, decodeURIComponent(part.slice(separator + 1).trim())];
-  }).filter(([name]) => name));
+    if (!name) continue;
+    try {
+      result[name] = decodeURIComponent(part.slice(separator + 1).trim());
+    } catch {
+      // Ignore malformed cookie values so they cannot break unrelated requests.
+    }
+  }
+  return result;
 }
 
 function setSessionCookie(res, token) {
@@ -300,94 +388,6 @@ function cafeProfilePhotosInput(value) {
   });
 }
 
-function requiredText(value, label, maxLength = 180) {
-  const text = String(value ?? "").trim();
-  if (!text || text.length > maxLength) throw new HttpError(400, `${label}을(를) 확인해 주세요.`);
-  return text;
-}
-
-function optionalText(value, label, maxLength = 500) {
-  const text = String(value ?? "").trim();
-  if (text.length > maxLength) throw new HttpError(400, `${label}은(는) ${maxLength}자까지 입력할 수 있어요.`);
-  return text;
-}
-
-function optionalHttpUrl(value, label, maxLength = 1000) {
-  const text = optionalText(value, label, maxLength);
-  if (!text) return "";
-  let parsed;
-  try {
-    parsed = new URL(text);
-  } catch {
-    throw new HttpError(400, `${label}은(는) http 또는 https 주소여야 해요.`);
-  }
-  if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname) {
-    throw new HttpError(400, `${label}은(는) http 또는 https 주소여야 해요.`);
-  }
-  return parsed.href;
-}
-
-function jsonValue(value, fallback = null) {
-  if (value === null || value === undefined || value === "") return fallback;
-  if (typeof value !== "string") return value;
-  try { return JSON.parse(value); } catch { return fallback; }
-}
-
-function mapCustomerPreferences(row) {
-  return {
-    coffeeTastes: jsonValue(row?.coffee_tastes, []),
-    cafeAtmospheres: jsonValue(row?.cafe_atmospheres, []),
-    completed: Boolean(row?.completed),
-    updatedAt: row?.updated_at || null,
-  };
-}
-
-function preferenceIds(value, allowedIds, label) {
-  if (!Array.isArray(value) || value.length > 3) throw new HttpError(400, `${label}은(는) 최대 3개까지 선택해 주세요.`);
-  const selected = [...new Set(value.map((item) => String(item)))];
-  if (selected.some((id) => !allowedIds.has(id))) throw new HttpError(400, `${label} 선택을 확인해 주세요.`);
-  return selected;
-}
-
-function mapCafe(row, extra = {}) {
-  return {
-    id: String(row.id),
-    kakaoPlaceId: String(row.kakao_place_id),
-    name: row.place_name,
-    category: row.category || "카페",
-    address: row.address || "",
-    roadAddress: row.road_address || "",
-    phone: row.phone || "",
-    latitude: Number(row.latitude),
-    longitude: Number(row.longitude),
-    tableCount: row.table_count === null || row.table_count === undefined ? null : Number(row.table_count),
-    crowdMultiplier: Number(row.crowd_multiplier || 2),
-    placeUrl: row.place_url || "",
-    description: row.intro || "",
-    openingHours: jsonValue(row.opening_hours, ""),
-    tags: jsonValue(row.tags, []),
-    atmosphereTags: jsonValue(row.atmosphere_tags, []),
-    status: row.status,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    ...extra,
-  };
-}
-
-function mapBannerAd(row) {
-  const id = String(row.banner_id ?? row.id);
-  const banner = {
-    id,
-    cafeId: String(row.cafe_id ?? row.id),
-    cafeName: row.cafe_name || row.place_name || "",
-    cafeAddress: row.cafe_address || row.address || "",
-    status: row.ad_status || row.status,
-    reviewNote: row.review_note || "",
-    imageWidth: Number(row.image_width),
-    imageHeight: Number(row.image_height),
-    imageUrl: "/api/banner-images/" + id,
-    requestedAt: row.requested_at || null,
-    reviewedAt: row.reviewed_at || null,
 function imageDimensions(content, mimeType) {
   if (mimeType === "image/png") {
     if (content.length < 24 || content.readUInt32BE(8) !== 13 || content.toString("ascii", 12, 16) !== "IHDR") return null;
@@ -484,6 +484,94 @@ function cafeBannerAdImageInput(value) {
   return { mimeType, content, ...dimensions };
 }
 
+function requiredText(value, label, maxLength = 180) {
+  const text = String(value ?? "").trim();
+  if (!text || text.length > maxLength) throw new HttpError(400, `${label}을(를) 확인해 주세요.`);
+  return text;
+}
+
+function optionalText(value, label, maxLength = 500) {
+  const text = String(value ?? "").trim();
+  if (text.length > maxLength) throw new HttpError(400, `${label}은(는) ${maxLength}자까지 입력할 수 있어요.`);
+  return text;
+}
+
+function optionalHttpUrl(value, label, maxLength = 1000) {
+  const text = optionalText(value, label, maxLength);
+  if (!text) return "";
+  let parsed;
+  try {
+    parsed = new URL(text);
+  } catch {
+    throw new HttpError(400, `${label}은(는) http 또는 https 주소여야 해요.`);
+  }
+  if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname) {
+    throw new HttpError(400, `${label}은(는) http 또는 https 주소여야 해요.`);
+  }
+  return parsed.href;
+}
+
+function jsonValue(value, fallback = null) {
+  if (value === null || value === undefined || value === "") return fallback;
+  if (typeof value !== "string") return value;
+  try { return JSON.parse(value); } catch { return fallback; }
+}
+
+function mapCustomerPreferences(row) {
+  return {
+    coffeeTastes: jsonValue(row?.coffee_tastes, []),
+    cafeAtmospheres: jsonValue(row?.cafe_atmospheres, []),
+    completed: Boolean(row?.completed),
+    updatedAt: row?.updated_at || null,
+  };
+}
+
+function preferenceIds(value, allowedIds, label) {
+  if (!Array.isArray(value) || value.length > 3) throw new HttpError(400, `${label}은(는) 최대 3개까지 선택해 주세요.`);
+  const selected = [...new Set(value.map((item) => String(item)))];
+  if (selected.some((id) => !allowedIds.has(id))) throw new HttpError(400, `${label} 선택을 확인해 주세요.`);
+  return selected;
+}
+
+function mapCafe(row, extra = {}) {
+  return {
+    id: String(row.id),
+    kakaoPlaceId: String(row.kakao_place_id),
+    name: row.place_name,
+    category: row.category || "카페",
+    address: row.address || "",
+    roadAddress: row.road_address || "",
+    phone: row.phone || "",
+    latitude: Number(row.latitude),
+    longitude: Number(row.longitude),
+    tableCount: row.table_count === null || row.table_count === undefined ? null : Number(row.table_count),
+    crowdMultiplier: Number(row.crowd_multiplier || 2),
+    placeUrl: row.place_url || "",
+    description: row.intro || "",
+    openingHours: jsonValue(row.opening_hours, ""),
+    tags: jsonValue(row.tags, []),
+    atmosphereTags: jsonValue(row.atmosphere_tags, []),
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    ...extra,
+  };
+}
+
+function mapBannerAd(row) {
+  const id = String(row.banner_id ?? row.id);
+  const banner = {
+    id,
+    cafeId: String(row.cafe_id ?? row.id),
+    cafeName: row.cafe_name || row.place_name || "",
+    cafeAddress: row.cafe_address || row.address || "",
+    status: row.ad_status || row.status,
+    reviewNote: row.review_note || "",
+    imageWidth: Number(row.image_width),
+    imageHeight: Number(row.image_height),
+    imageUrl: "/api/banner-images/" + id,
+    requestedAt: row.requested_at || null,
+    reviewedAt: row.reviewed_at || null,
   };
   if (row.requester_name !== undefined) {
     banner.requester = {
@@ -729,7 +817,7 @@ function placeInput(value) {
     phone: optionalText(place.phone, "전화번호", 80),
     latitude,
     longitude,
-    placeUrl: optionalText(place.placeUrl, "카카오 장소 링크", 1000),
+    placeUrl: optionalHttpUrl(place.placeUrl, "카카오 장소 링크", 1000),
   };
 }
 
@@ -1012,24 +1100,6 @@ async function publicBeanById(beanId) {
   };
 }
 
-function loginRateLimit(req, email, failed = false) {
-  const forwardedAddress = process.env.TRUST_PROXY === "true"
-    ? String(req.headers["x-forwarded-for"] || "").split(",")[0].trim()
-    : "";
-  const address = forwardedAddress || req.socket.remoteAddress || "unknown";
-  const key = `${address}:${email}`;
-  const now = Date.now();
-  const current = loginAttempts.get(key) || { count: 0, resetAt: now + 15 * 60 * 1000 };
-  if (current.resetAt < now) {
-    current.count = 0;
-    current.resetAt = now + 15 * 60 * 1000;
-  }
-  if (current.count >= 10) throw new HttpError(429, "로그인 시도가 많아요. 잠시 후 다시 시도해 주세요.");
-  if (failed) current.count += 1;
-  else loginAttempts.delete(key);
-  loginAttempts.set(key, current);
-}
-
 async function registerUser({ email, password, name, role = "customer" }, connection = pool) {
   const normalizedEmail = normalizeEmail(email);
   const displayName = requiredText(name, "이름", 120);
@@ -1148,7 +1218,16 @@ async function handleApi(req, res) {
   setCors(req, res);
   if (req.method === "OPTIONS") return empty(res, 204, { "Access-Control-Max-Age": "600" });
 
-  const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+  const requestTarget = req.url || "/";
+  if (!requestTarget.startsWith("/") || requestTarget.startsWith("//")) {
+    throw new HttpError(400, "요청 주소를 확인해 주세요.");
+  }
+  let url;
+  try {
+    url = new URL(requestTarget, "http://localhost");
+  } catch {
+    throw new HttpError(400, "요청 주소를 확인해 주세요.");
+  }
   const path = url.pathname.replace(/\/+$/, "") || "/";
   if (path === "/api/health" && req.method === "GET") {
     await pool.query("SELECT 1");
@@ -1164,7 +1243,7 @@ async function handleApi(req, res) {
     const body = await requestBody(req);
     const isAdminLogin = body.loginId !== undefined;
     const loginKey = isAdminLogin ? normalizeAdminId(body.loginId) : normalizeEmail(body.email);
-    loginRateLimit(req, loginKey);
+    loginRateLimit(req, loginKey, isAdminLogin);
     const [rows] = isAdminLogin
       ? await pool.execute(
         "SELECT id, email, display_name, role, status, password_hash, created_at FROM users WHERE login_id = ? AND role = 'admin' LIMIT 1",
@@ -1176,12 +1255,11 @@ async function handleApi(req, res) {
       );
     const user = rows[0];
     if (!user || !await passwordMatches(String(body.password || ""), user.password_hash)) {
-      loginRateLimit(req, loginKey, true);
       throw new HttpError(401, isAdminLogin ? "아이디 또는 비밀번호를 확인해 주세요." : "이메일 또는 비밀번호를 확인해 주세요.");
     }
     if (user.status !== "active") throw new HttpError(403, "현재 사용할 수 없는 계정이에요. 관리자에게 문의해 주세요.");
     await createSession(user.id, res);
-    loginRateLimit(req, loginKey, false);
+    clearLoginIdentityLimit(req, loginKey, isAdminLogin);
     return json(res, 200, { user: publicUser(user) });
   }
 
@@ -1193,14 +1271,20 @@ async function handleApi(req, res) {
   }
 
   if (path === "/api/auth/register" && req.method === "POST") {
+    registrationIpRateLimit(req);
     const body = await requestBody(req);
-    const user = await registerUser({ email: body.email, password: body.password, name: body.name, role: "customer" });
+    const email = normalizeEmail(body.email);
+    registrationIdentityRateLimit("customer", email);
+    const user = await registerUser({ email, password: body.password, name: body.name, role: "customer" });
     await createSession(user.id, res);
     return json(res, 201, { user: publicUser(user) });
   }
 
   if (path === "/api/auth/register-owner" && req.method === "POST") {
+    registrationIpRateLimit(req);
     const body = await requestBody(req, 8 * 1024 * 1024);
+    const email = normalizeEmail(body.email);
+    registrationIdentityRateLimit("owner", email);
     const place = placeInput(body.place);
     const businessDocument = ownerBusinessDocumentInput(body.businessDocument);
     const connection = await pool.getConnection();
@@ -1208,7 +1292,7 @@ async function handleApi(req, res) {
     let cafe;
     try {
       await connection.beginTransaction();
-      user = await registerUser({ email: body.email, password: body.password, name: body.name, role: "owner" }, connection);
+      user = await registerUser({ email, password: body.password, name: body.name, role: "owner" }, connection);
       if (businessDocument) {
         await connection.execute(
           `INSERT INTO owner_business_documents (user_id, file_name, mime_type, file_size, file_content)
@@ -1275,8 +1359,10 @@ async function handleApi(req, res) {
 
   if (path === "/api/crowd/presence" && req.method === "POST") {
     const body = await requestBody(req, 4_096);
-    const visitorId = String(body.visitorId || "").trim();
-    if (!/^[a-zA-Z0-9-]{16,64}$/.test(visitorId)) throw new HttpError(400, "임시 위치 신호를 확인해 주세요.");
+    crowdPresenceRateLimit(req);
+    const user = requireRole(await sessionUser(req), "customer");
+    crowdPresenceRateLimit(req, user.id, false);
+    const visitorId = String(user.id);
     const now = Date.now();
     pruneCrowdPresence(now);
     const existing = crowdPresence.get(visitorId);
@@ -1286,24 +1372,32 @@ async function handleApi(req, res) {
     }
 
     const placeId = String(body.placeId || "").trim();
-    const accuracy = Number(body.accuracy);
+    const accuracy = Number(body.location?.accuracy);
     if (!/^\d{1,64}$/.test(placeId)) throw new HttpError(400, "카페 위치 신호를 확인해 주세요.");
     if (!Number.isFinite(accuracy) || accuracy < 0 || accuracy > crowdLocationAccuracyMeters) {
       throw new HttpError(400, "위치 정확도를 확인해 주세요.");
     }
+    const currentLocation = coordinatePair(body.location, "현재 위치");
     const [cafeRows] = await pool.execute(
-      "SELECT table_count FROM cafes WHERE kakao_place_id = ? LIMIT 1",
+      "SELECT c.latitude, c.longitude, c.table_count FROM cafes c " +
+      "WHERE c.kakao_place_id = ? AND c.status = 'published' AND c.table_count > 0 " +
+      "AND EXISTS (SELECT 1 FROM cafe_memberships cm JOIN users u ON u.id = cm.user_id AND u.status = 'active' " +
+      "WHERE cm.cafe_id = c.id AND cm.status = 'active') LIMIT 1",
       [placeId],
     );
     if (!cafeRows[0] || cafeRows[0].table_count === null || Number(cafeRows[0].table_count) < 1) {
       removeCrowdPresence(visitorId);
       return json(res, 200, { ok: true });
     }
+    const cafeLocation = coordinatePair(cafeRows[0], "카페");
+    if (distanceMeters(currentLocation, cafeLocation) + accuracy > crowdReportRadiusMeters) {
+      throw new HttpError(400, "카페에서 100m 안에 있을 때만 위치 신호를 보낼 수 있어요.");
+    }
     if (existing?.placeId === placeId && now - existing.updatedAt < 10_000) {
       return json(res, 200, { ok: true });
     }
     if (!existing && crowdPresence.size >= crowdPresenceLimit) {
-      throw new HttpError(503, "위치 신호가 많아 잠시 후 다시 시도해 주세요.");
+      return json(res, 200, { ok: true, accepted: false });
     }
     storeCrowdPresence(visitorId, placeId, now);
     return json(res, 200, { ok: true });
@@ -1646,15 +1740,26 @@ async function handleApi(req, res) {
     const position = Number(cafeImageMatch[2]);
     if (!Number.isInteger(position) || position < 0 || position >= cafeProfilePhotoLimit) throw new HttpError(404, "카페 사진을 찾지 못했어요.");
     const [rows] = await pool.execute(
-      `SELECT ci.image_mime_type, ci.image_content FROM cafe_images ci
+      `SELECT ci.cafe_id, ci.image_mime_type, ci.image_content, c.status AS cafe_status,
+         EXISTS (SELECT 1 FROM cafe_memberships cm JOIN users u ON u.id = cm.user_id AND u.status = 'active'
+           WHERE cm.cafe_id = c.id AND cm.status = 'active') AS has_active_owner
+       FROM cafe_images ci
        JOIN cafes c ON c.id = ci.cafe_id
-       WHERE ci.cafe_id = ? AND ci.image_position = ? AND c.status = 'published'
-         AND EXISTS (SELECT 1 FROM cafe_memberships cm JOIN users u ON u.id = cm.user_id AND u.status = 'active'
-           WHERE cm.cafe_id = c.id AND cm.status = 'active') LIMIT 1`,
+       WHERE ci.cafe_id = ? AND ci.image_position = ? LIMIT 1`,
       [cafeId, position],
     );
     const image = rows[0];
     if (!image?.image_content) throw new HttpError(404, "카페 사진을 찾지 못했어요.");
+    const isPublic = image.cafe_status === "published" && Boolean(image.has_active_owner);
+    if (!isPublic) {
+      if (user?.role === "admin") {
+        requireRole(user, "admin");
+      } else if (user?.role === "owner") {
+        await requireOwnerMembership(user.id, Number(image.cafe_id));
+      } else {
+        throw new HttpError(404, "카페 사진을 찾지 못했어요.");
+      }
+    }
     res.writeHead(200, {
       "Content-Type": image.image_mime_type,
       "Content-Length": image.image_content.length,
@@ -1747,12 +1852,13 @@ async function handleApi(req, res) {
       throw new HttpError(400, "정확한 위치를 확인하지 못했어요. 위치 서비스를 켜고 다시 시도해 주세요.");
     }
     const [cafeRows] = await pool.execute(
-      "SELECT latitude, longitude FROM cafes WHERE kakao_place_id = ? LIMIT 1",
+      "SELECT c.latitude, c.longitude FROM cafes c WHERE c.kakao_place_id = ? AND c.status = 'published' " +
+      "AND EXISTS (SELECT 1 FROM cafe_memberships cm JOIN users u ON u.id = cm.user_id AND u.status = 'active' " +
+      "WHERE cm.cafe_id = c.id AND cm.status = 'active') LIMIT 1",
       [placeId],
     );
-    const cafeLocation = cafeRows[0]
-      ? coordinatePair(cafeRows[0], "카페")
-      : coordinatePair(body.placeLocation, "카페");
+    if (!cafeRows[0]) throw new HttpError(404, "위치 확인을 위해 공개 승인된 카페만 혼잡도를 제보할 수 있어요.");
+    const cafeLocation = coordinatePair(cafeRows[0], "카페");
     if (distanceMeters(currentLocation, cafeLocation) > crowdReportRadiusMeters) {
       throw new HttpError(403, "카페에서 100m 안에 있을 때만 혼잡도를 제보할 수 있어요.");
     }
@@ -1789,6 +1895,56 @@ async function handleApi(req, res) {
 
     const crowd = (await crowdSummaries([placeId]))[placeId];
     return json(res, 201, { crowd });
+  }
+
+  if (path === "/api/owner/banner-ads" && req.method === "GET") {
+    requireRole(user, "owner");
+    const [rows] = await pool.execute(
+      "SELECT ad.*, c.place_name AS cafe_name, c.address AS cafe_address, requester.display_name AS requester_name, requester.email AS requester_email " +
+      "FROM cafe_banner_ads ad " +
+      "JOIN cafe_memberships membership ON membership.cafe_id = ad.cafe_id AND membership.user_id = ? AND membership.status = 'active' " +
+      "JOIN cafes c ON c.id = ad.cafe_id JOIN users requester ON requester.id = ad.requested_by " +
+      "ORDER BY ad.requested_at DESC, ad.id DESC LIMIT 200",
+      [user.id],
+    );
+    return json(res, 200, { bannerAds: rows.map((row) => mapBannerAd(row)) });
+  }
+
+  const ownerBannerAdMatch = path.match(/^\/api\/owner\/cafes\/(\d+)\/banner-ads$/);
+  if (ownerBannerAdMatch && req.method === "POST") {
+    requireRole(user, "owner");
+    const cafeId = positiveId(ownerBannerAdMatch[1], "카페");
+    const body = await requestBody(req, 7 * 1024 * 1024);
+    const image = cafeBannerAdImageInput(body.image);
+    const connection = await pool.getConnection();
+    let bannerId;
+    try {
+      await connection.beginTransaction();
+      const [cafes] = await connection.execute(
+        "SELECT c.status FROM cafes c JOIN cafe_memberships membership ON membership.cafe_id = c.id " +
+        "WHERE c.id = ? AND membership.user_id = ? AND membership.status = 'active' LIMIT 1 FOR UPDATE",
+        [cafeId, user.id],
+      );
+      if (!cafes[0]) throw new HttpError(403, "관리자 승인 후 카페 배너 광고를 신청할 수 있어요.");
+      if (cafes[0].status !== "published") throw new HttpError(409, "카페 공개 승인 후 배너 광고를 신청할 수 있어요.");
+      const [pending] = await connection.execute(
+        "SELECT id FROM cafe_banner_ads WHERE cafe_id = ? AND status = 'pending' LIMIT 1 FOR UPDATE",
+        [cafeId],
+      );
+      if (pending.length) throw new HttpError(409, "이 카페의 배너 광고 신청을 이미 검토하고 있어요.");
+      const [created] = await connection.execute(
+        "INSERT INTO cafe_banner_ads (cafe_id, requested_by, image_mime_type, image_width, image_height, image_content) VALUES (?, ?, ?, ?, ?, ?)",
+        [cafeId, user.id, image.mimeType, image.width, image.height, image.content],
+      );
+      bannerId = created.insertId;
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+    return json(res, 201, { bannerAd: { id: String(bannerId), cafeId: String(cafeId), status: "pending" } });
   }
 
   if (path === "/api/owner/cafes" && req.method === "GET") {
@@ -1897,56 +2053,6 @@ async function handleApi(req, res) {
         : base.intro || "";
       const openingHours = Object.hasOwn(body, "openingHours")
         ? body.openingHours === null || body.openingHours === "" ? null : JSON.stringify(body.openingHours)
-  if (path === "/api/owner/banner-ads" && req.method === "GET") {
-    requireRole(user, "owner");
-    const [rows] = await pool.execute(
-      "SELECT ad.*, c.place_name AS cafe_name, c.address AS cafe_address, requester.display_name AS requester_name, requester.email AS requester_email " +
-      "FROM cafe_banner_ads ad " +
-      "JOIN cafe_memberships membership ON membership.cafe_id = ad.cafe_id AND membership.user_id = ? AND membership.status = 'active' " +
-      "JOIN cafes c ON c.id = ad.cafe_id JOIN users requester ON requester.id = ad.requested_by " +
-      "ORDER BY ad.requested_at DESC, ad.id DESC LIMIT 200",
-      [user.id],
-    );
-    return json(res, 200, { bannerAds: rows.map((row) => mapBannerAd(row)) });
-  }
-
-  const ownerBannerAdMatch = path.match(/^\/api\/owner\/cafes\/(\d+)\/banner-ads$/);
-  if (ownerBannerAdMatch && req.method === "POST") {
-    requireRole(user, "owner");
-    const cafeId = positiveId(ownerBannerAdMatch[1], "카페");
-    const body = await requestBody(req, 7 * 1024 * 1024);
-    const image = cafeBannerAdImageInput(body.image);
-    const connection = await pool.getConnection();
-    let bannerId;
-    try {
-      await connection.beginTransaction();
-      const [cafes] = await connection.execute(
-        "SELECT c.status FROM cafes c JOIN cafe_memberships membership ON membership.cafe_id = c.id " +
-        "WHERE c.id = ? AND membership.user_id = ? AND membership.status = 'active' LIMIT 1 FOR UPDATE",
-        [cafeId, user.id],
-      );
-      if (!cafes[0]) throw new HttpError(403, "관리자 승인 후 카페 배너 광고를 신청할 수 있어요.");
-      if (cafes[0].status !== "published") throw new HttpError(409, "카페 공개 승인 후 배너 광고를 신청할 수 있어요.");
-      const [pending] = await connection.execute(
-        "SELECT id FROM cafe_banner_ads WHERE cafe_id = ? AND status = 'pending' LIMIT 1 FOR UPDATE",
-        [cafeId],
-      );
-      if (pending.length) throw new HttpError(409, "이 카페의 배너 광고 신청을 이미 검토하고 있어요.");
-      const [created] = await connection.execute(
-        "INSERT INTO cafe_banner_ads (cafe_id, requested_by, image_mime_type, image_width, image_height, image_content) VALUES (?, ?, ?, ?, ?, ?)",
-        [cafeId, user.id, image.mimeType, image.width, image.height, image.content],
-      );
-      bannerId = created.insertId;
-      await connection.commit();
-    } catch (error) {
-      await connection.rollback();
-      throw error;
-    } finally {
-      connection.release();
-    }
-    return json(res, 201, { bannerAd: { id: String(bannerId), cafeId: String(cafeId), status: "pending" } });
-  }
-
         : base.opening_hours === null ? null : JSON.stringify(jsonValue(base.opening_hours, null));
       let tags = base.tags === null ? [] : jsonValue(base.tags, []);
       if (Object.hasOwn(body, "tags")) {
@@ -2048,10 +2154,14 @@ async function handleApi(req, res) {
     const imageContent = photo ? photo.content : body.removePhoto ? null : current.image_content;
     await pool.execute(
       `UPDATE cafe_menus SET name = ?, category = ?, description = ?, price_krw = ?,
-       image_mime_type = ?, image_content = ?, status = 'published' WHERE id = ? AND cafe_id = ?`,
+       image_mime_type = ?, image_content = ? WHERE id = ? AND cafe_id = ? AND status <> 'inactive'`,
       [menu.name, menu.category, menu.description, menu.price, imageMimeType, imageContent, menuId, cafeId],
     );
-    const [rows] = await pool.execute("SELECT * FROM cafe_menus WHERE id = ?", [menuId]);
+    const [rows] = await pool.execute(
+      "SELECT * FROM cafe_menus WHERE id = ? AND cafe_id = ? AND status <> 'inactive' LIMIT 1",
+      [menuId, cafeId],
+    );
+    if (!rows[0]) throw new HttpError(404, "수정할 메뉴를 찾지 못했어요.");
     return json(res, 200, { menu: mapCafeMenu(rows[0]) });
   }
 
@@ -2223,16 +2333,74 @@ async function handleApi(req, res) {
     return json(res, 200, { status: nextStatus });
   }
 
+  if (path === "/api/admin/banner-ads" && req.method === "GET") {
+    requireRole(user, "admin");
+    const requestedStatus = url.searchParams.get("status");
+    const status = ["pending", "approved", "rejected", "inactive"].includes(requestedStatus) ? requestedStatus : "";
+    const where = status ? "WHERE ad.status = ?" : "";
+    const [rows] = await pool.execute(
+      "SELECT ad.*, c.place_name AS cafe_name, c.address AS cafe_address, c.status AS cafe_status, " +
+      "requester.display_name AS requester_name, requester.email AS requester_email " +
+      "FROM cafe_banner_ads ad JOIN cafes c ON c.id = ad.cafe_id " +
+      "JOIN users requester ON requester.id = ad.requested_by " + where +
+      " ORDER BY CASE ad.status WHEN 'pending' THEN 0 ELSE 1 END, ad.requested_at DESC LIMIT 200",
+      status ? [status] : [],
+    );
+    return json(res, 200, { bannerAds: rows.map((row) => mapBannerAd(row)) });
+  }
+
+  const adminBannerAdMatch = path.match(/^\/api\/admin\/banner-ads\/(\d+)$/);
+  if (adminBannerAdMatch && req.method === "PATCH") {
+    requireRole(user, "admin");
+    const bannerId = positiveId(adminBannerAdMatch[1], "배너 광고");
+    const body = await requestBody(req, 8 * 1024);
+    const decision = String(body.decision || "");
+    if (!["approve", "reject"].includes(decision)) throw new HttpError(400, "배너 광고 검토 결과를 확인해 주세요.");
+    const reviewNote = optionalText(body.note || "", "관리자 검토 메모", 500);
+    const nextStatus = decision === "approve" ? "approved" : "rejected";
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [rows] = await connection.execute(
+        "SELECT cafe_id, status FROM cafe_banner_ads WHERE id = ? LIMIT 1 FOR UPDATE",
+        [bannerId],
+      );
+      const current = rows[0];
+      if (!current) throw new HttpError(404, "배너 광고 신청을 찾지 못했어요.");
+      if (current.status !== "pending") throw new HttpError(409, "검토 대기 중인 배너 광고만 처리할 수 있어요.");
+      if (decision === "approve") {
+        await connection.execute(
+          "UPDATE cafe_banner_ads SET status = 'inactive', reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP " +
+          "WHERE cafe_id = ? AND status = 'approved' AND id <> ?",
+          [user.id, current.cafe_id, bannerId],
+        );
+      }
+      await connection.execute(
+        "UPDATE cafe_banner_ads SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?",
+        [nextStatus, reviewNote, user.id, bannerId],
+      );
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+    return json(res, 200, { bannerAd: { id: String(bannerId), status: nextStatus, reviewNote } });
+  }
+
   if (path === "/api/admin/overview" && req.method === "GET") {
     requireRole(user, "admin");
     const [[members]] = await pool.query("SELECT COUNT(*) AS total FROM users WHERE role IN ('owner', 'customer')");
     const [[owners]] = await pool.query("SELECT COUNT(*) AS total FROM cafe_memberships WHERE status = 'pending'");
     const [[cafes]] = await pool.query("SELECT COUNT(*) AS total FROM cafes WHERE status = 'pending'");
+    const [[bannerAds]] = await pool.query("SELECT COUNT(*) AS total FROM cafe_banner_ads WHERE status = 'pending'");
     const [[payments]] = await pool.query("SELECT COUNT(*) AS total FROM payments WHERE status IN ('pending', 'refund_requested')");
     return json(res, 200, {
       members: Number(members.total),
       ownerRequests: Number(owners.total),
       cafeReviews: Number(cafes.total),
+      bannerAds: Number(bannerAds.total),
       paymentAttention: Number(payments.total),
     });
   }
@@ -2333,68 +2501,11 @@ async function handleApi(req, res) {
     const document = rows[0];
     if (!document) throw new HttpError(404, "첨부된 사업자등록증을 찾지 못했어요.");
     const fallbackName = document.file_name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
-  if (path === "/api/admin/banner-ads" && req.method === "GET") {
-    requireRole(user, "admin");
-    const requestedStatus = url.searchParams.get("status");
-    const status = ["pending", "approved", "rejected", "inactive"].includes(requestedStatus) ? requestedStatus : "";
-    const where = status ? "WHERE ad.status = ?" : "";
-    const [rows] = await pool.execute(
-      "SELECT ad.*, c.place_name AS cafe_name, c.address AS cafe_address, c.status AS cafe_status, " +
-      "requester.display_name AS requester_name, requester.email AS requester_email " +
-      "FROM cafe_banner_ads ad JOIN cafes c ON c.id = ad.cafe_id " +
-      "JOIN users requester ON requester.id = ad.requested_by " + where +
-      " ORDER BY CASE ad.status WHEN 'pending' THEN 0 ELSE 1 END, ad.requested_at DESC LIMIT 200",
-      status ? [status] : [],
-    );
-    return json(res, 200, { bannerAds: rows.map((row) => mapBannerAd(row)) });
-  }
-
-  const adminBannerAdMatch = path.match(/^\/api\/admin\/banner-ads\/(\d+)$/);
-  if (adminBannerAdMatch && req.method === "PATCH") {
-    requireRole(user, "admin");
-    const bannerId = positiveId(adminBannerAdMatch[1], "배너 광고");
-    const body = await requestBody(req, 8 * 1024);
-    const decision = String(body.decision || "");
-    if (!["approve", "reject"].includes(decision)) throw new HttpError(400, "배너 광고 검토 결과를 확인해 주세요.");
-    const reviewNote = optionalText(body.note || "", "관리자 검토 메모", 500);
-    const nextStatus = decision === "approve" ? "approved" : "rejected";
-    const connection = await pool.getConnection();
-    try {
-      await connection.beginTransaction();
-      const [rows] = await connection.execute(
-        "SELECT cafe_id, status FROM cafe_banner_ads WHERE id = ? LIMIT 1 FOR UPDATE",
-        [bannerId],
-      );
-      const current = rows[0];
-      if (!current) throw new HttpError(404, "배너 광고 신청을 찾지 못했어요.");
-      if (current.status !== "pending") throw new HttpError(409, "검토 대기 중인 배너 광고만 처리할 수 있어요.");
-      if (decision === "approve") {
-        await connection.execute(
-          "UPDATE cafe_banner_ads SET status = 'inactive', reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP " +
-          "WHERE cafe_id = ? AND status = 'approved' AND id <> ?",
-          [user.id, current.cafe_id, bannerId],
-        );
-      }
-      await connection.execute(
-        "UPDATE cafe_banner_ads SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?",
-        [nextStatus, reviewNote, user.id, bannerId],
-      );
-      await connection.commit();
-    } catch (error) {
-      await connection.rollback();
-      throw error;
-    } finally {
-      connection.release();
-    }
-    return json(res, 200, { bannerAd: { id: String(bannerId), status: nextStatus, reviewNote } });
-  }
-
     res.writeHead(200, {
       "Content-Type": document.mime_type,
       "Content-Length": Number(document.file_size),
       "Content-Disposition": `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodeURIComponent(document.file_name)}`,
       "Cache-Control": "no-store",
-    const [[bannerAds]] = await pool.query("SELECT COUNT(*) AS total FROM cafe_banner_ads WHERE status = 'pending'");
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "strict-origin-when-cross-origin",
     });
@@ -2975,9 +3086,12 @@ async function start() {
   }
   await pool.query("SELECT 1");
   await ensureAdminLoginSchema();
+  await ensureCustomerPreferencesSchema();
   await ensureOwnerBusinessDocumentSchema();
   await ensureCrowdReportSchema();
   await ensureCafeMenusSchema();
+  await ensureCafeBannerAdsSchema();
+  await ensureCustomerReviewsSchema();
   await ensureRoadmapSchema();
   await pool.query("DELETE FROM crowd_reports WHERE created_at < UTC_TIMESTAMP() - INTERVAL 90 DAY");
   await pool.query("DELETE FROM auth_sessions WHERE expires_at <= UTC_TIMESTAMP()");
@@ -2998,5 +3112,3 @@ start().catch(async (error) => {
   await pool.end();
   process.exit(1);
 });
-  await ensureCafeBannerAdsSchema();
-  await ensureCustomerReviewsSchema();

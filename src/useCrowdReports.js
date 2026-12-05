@@ -41,11 +41,11 @@ export function useCrowdReports(cafes) {
     };
   }, [placeIds]);
 
-  async function submitReport(placeId, level, location, placeLocation) {
+  async function submitReport(placeId, level, location) {
     const normalizedId = String(placeId || "").trim();
     const response = await apiRequest("/crowd/reports", {
       method: "POST",
-      body: { placeId: normalizedId, level, location, placeLocation },
+      body: { placeId: normalizedId, level, location },
     });
     if (response.crowd) {
       setCrowds((current) => ({ ...current, [normalizedId]: response.crowd }));

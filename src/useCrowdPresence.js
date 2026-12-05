@@ -4,24 +4,6 @@ import { apiRequest } from "./api.js";
 const accuracyLimitMeters = 50;
 const radiusMeters = 100;
 const heartbeatMs = 30_000;
-const presenceIdKey = "beanmap-crowd-presence-id";
-
-function newPresenceId() {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
-  return `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
-}
-
-function getPresenceId() {
-  try {
-    const saved = window.sessionStorage.getItem(presenceIdKey);
-    if (saved) return saved;
-    const created = newPresenceId();
-    window.sessionStorage.setItem(presenceIdKey, created);
-    return created;
-  } catch {
-    return newPresenceId();
-  }
-}
 
 function metersBetween(first, second) {
   const radians = (degrees) => degrees * Math.PI / 180;
@@ -60,7 +42,6 @@ export function useCrowdPresence(cafes, active = true, crowds = {}) {
   locationsRef.current = locations;
   const [status, setStatus] = useState("off");
   const [error, setError] = useState("");
-  const visitorIdRef = useRef("");
 
   useEffect(() => {
     if (!active) {
@@ -87,22 +68,23 @@ export function useCrowdPresence(cafes, active = true, crowds = {}) {
     let lastSentPlaceId;
     let lastSentAt = 0;
     let currentPlaceId = null;
-    let currentAccuracy = null;
+    let currentLocation = null;
 
-    visitorIdRef.current = visitorIdRef.current || getPresenceId();
-    const visitorId = visitorIdRef.current;
-
-    function sendPresence(placeId, accuracy) {
+    function sendPresence(placeId, location) {
       const now = Date.now();
       if (lastSentPlaceId === placeId && now - lastSentAt < heartbeatMs - 1_000) return;
       lastSentPlaceId = placeId;
       lastSentAt = now;
-      const body = { visitorId, placeId };
-      if (placeId) body.accuracy = accuracy;
+      const body = { placeId };
+      if (placeId && location) body.location = location;
       requestQueue = requestQueue.catch(() => {}).then(() => apiRequest("/crowd/presence", {
         method: "POST",
         body,
-      })).then(() => {
+      })).then((result) => {
+        if (result?.accepted === false) {
+          if (!disposed) setStatus("searching");
+          return;
+        }
         if (!disposed && placeId && currentPlaceId === placeId && document.visibilityState === "visible") {
           setStatus("tracking");
           setError("");
@@ -120,23 +102,23 @@ export function useCrowdPresence(cafes, active = true, crowds = {}) {
       if (!Number.isFinite(latitude) || !Number.isFinite(longitude)
         || !Number.isFinite(accuracy) || accuracy < 0 || accuracy > accuracyLimitMeters) {
         currentPlaceId = null;
-        currentAccuracy = null;
+        currentLocation = null;
         sendPresence(null, null);
         setStatus("searching");
         setError("");
         return;
       }
 
-      const currentLocation = { latitude, longitude };
+      const positionLocation = { latitude, longitude, accuracy };
       let nearest = null;
       for (const cafe of locationsRef.current) {
-        const distance = metersBetween(currentLocation, cafe);
+        const distance = metersBetween(positionLocation, cafe);
         if (!nearest || distance < nearest.distance) nearest = { placeId: cafe.placeId, distance };
       }
 
       currentPlaceId = nearest && nearest.distance + accuracy <= radiusMeters ? nearest.placeId : null;
-      currentAccuracy = accuracy;
-      sendPresence(currentPlaceId, currentAccuracy);
+      currentLocation = positionLocation;
+      sendPresence(currentPlaceId, currentLocation);
       setStatus(currentPlaceId ? "tracking" : "searching");
       setError("");
     }
@@ -148,7 +130,7 @@ export function useCrowdPresence(cafes, active = true, crowds = {}) {
         watchId = navigator.geolocation.watchPosition(matchCafe, (locationError) => {
           if (disposed) return;
           currentPlaceId = null;
-          currentAccuracy = null;
+          currentLocation = null;
           sendPresence(null, null);
           setStatus("error");
           setError(locationError.code === locationError.PERMISSION_DENIED
@@ -167,7 +149,7 @@ export function useCrowdPresence(cafes, active = true, crowds = {}) {
       if (watchId !== null) navigator.geolocation.clearWatch(watchId);
       watchId = null;
       currentPlaceId = null;
-      currentAccuracy = null;
+      currentLocation = null;
       sendPresence(null, null);
     }
 
@@ -185,7 +167,7 @@ export function useCrowdPresence(cafes, active = true, crowds = {}) {
     startWatching();
     heartbeatId = window.setInterval(() => {
       if (document.visibilityState === "visible" && currentPlaceId) {
-        sendPresence(currentPlaceId, currentAccuracy);
+        sendPresence(currentPlaceId, currentLocation);
       }
     }, heartbeatMs);
     document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -198,12 +180,10 @@ export function useCrowdPresence(cafes, active = true, crowds = {}) {
       if (lastSentPlaceId) {
         requestQueue = requestQueue.catch(() => {}).then(() => apiRequest("/crowd/presence", {
           method: "POST",
-          body: { visitorId, placeId: null },
+          body: { placeId: null },
         }));
         void requestQueue.catch(() => {});
       }
-      visitorIdRef.current = "";
-      try { window.sessionStorage.removeItem(presenceIdKey); } catch { /* Session storage is optional. */ }
     };
   }, [active]);
 
