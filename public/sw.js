@@ -1,4 +1,4 @@
-const CACHE_NAME = "beanmap-shell-v1";
+const CACHE_NAME = "beanmap-shell-v2";
 const APP_SHELL = ["/", "/manifest.webmanifest", "/beanmap-logo.svg", "/beanmap-mark.svg", "/beanmap-icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -16,13 +16,22 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const requestUrl = new URL(event.request.url);
   if (event.request.method !== "GET" || requestUrl.origin !== self.location.origin) return;
+  if (requestUrl.pathname === "/api" || requestUrl.pathname.startsWith("/api/")) return;
+
+  if (event.request.mode === "navigate") {
+    event.respondWith(
+      fetch(event.request).catch(() => caches.open(CACHE_NAME).then((cache) => cache.match("/"))),
+    );
+    return;
+  }
+
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request).then((response) => {
+    caches.open(CACHE_NAME).then((cache) => cache.match(event.request).then((cached) => cached || fetch(event.request).then((response) => {
       if (response.ok && requestUrl.pathname.startsWith("/images/")) {
         const copy = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        cache.put(event.request, copy);
       }
       return response;
-    }).catch(() => caches.match("/"))),
+    }))),
   );
 });
