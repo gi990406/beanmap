@@ -21,13 +21,13 @@ class BeanmapRepository(context: Context) {
     }
 
     suspend fun searchPlaces(query: String, latitude: Double?, longitude: Double?, page: Int = 1): List<CafePlace> {
-        val encodedQuery = URLEncoder.encode(query.trim(), StandardCharsets.UTF_8)
+        val encodedQuery = URLEncoder.encode(query.trim(), StandardCharsets.UTF_8.name())
         val location = if (latitude != null && longitude != null) "&x=$longitude&y=$latitude" else ""
         val response = api.request("/places/search?query=$encodedQuery&page=$page$location")
         val places = response.optJSONArray("documents").jsonObjects().map(JSONObject::toKakaoPlace)
         if (places.isEmpty()) return emptyList()
         val ids = places.map(CafePlace::placeId).filter(String::isNotBlank)
-        val encodedIds = URLEncoder.encode(ids.joinToString(","), StandardCharsets.UTF_8)
+        val encodedIds = URLEncoder.encode(ids.joinToString(","), StandardCharsets.UTF_8.name())
         val profiles = api.request("/cafes/by-place?placeIds=$encodedIds")
             .optJSONArray("cafes").jsonObjects().map(JSONObject::toCafeProfile).associateBy(CafePlace::placeId)
         return places.map { place ->
@@ -45,7 +45,7 @@ class BeanmapRepository(context: Context) {
 
     suspend fun loadCrowds(placeIds: List<String>): Map<String, CrowdStatus> {
         if (placeIds.isEmpty()) return emptyMap()
-        val ids = URLEncoder.encode(placeIds.distinct().joinToString(","), StandardCharsets.UTF_8)
+        val ids = URLEncoder.encode(placeIds.distinct().joinToString(","), StandardCharsets.UTF_8.name())
         val response = api.request("/crowd/status?placeIds=$ids")
         val crowds = response.optJSONObject("crowds") ?: return emptyMap()
         return buildMap {

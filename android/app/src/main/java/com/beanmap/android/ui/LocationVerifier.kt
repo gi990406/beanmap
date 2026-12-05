@@ -19,15 +19,21 @@ data class DeviceFix(val latitude: Double, val longitude: Double, val accuracy: 
 @SuppressLint("MissingPermission", "DeprecatedCallableAddReplaceWith")
 suspend fun currentDeviceFix(context: Context): DeviceFix? = withContext(Dispatchers.Main.immediate) {
     val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-    val provider = manager.getProviders(true).firstOrNull { it == LocationManager.GPS_PROVIDER }
-        ?: manager.getProviders(true).firstOrNull { it == LocationManager.NETWORK_PROVIDER }
+    val fineLocationGranted = context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    val providers = manager.getProviders(true)
+    val provider = if (fineLocationGranted) {
+        providers.firstOrNull { it == LocationManager.GPS_PROVIDER }
+            ?: providers.firstOrNull { it == LocationManager.NETWORK_PROVIDER }
+    } else {
+        providers.firstOrNull { it == LocationManager.NETWORK_PROVIDER }
+    }
         ?: return@withContext null
     val cached = runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
     if (cached != null && System.currentTimeMillis() - cached.time < TimeUnit.SECONDS.toMillis(20)) {
-        return@withContext cached.toDeviceFix()
+        return@withContext cached
     }
 
-    suspendCancellableCoroutine { continuation ->
+    suspendCancellableCoroutine< Location? > { continuation ->
         val handler = Handler(Looper.getMainLooper())
         lateinit var listener: LocationListener
         val timeout = Runnable {
