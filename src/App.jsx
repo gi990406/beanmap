@@ -417,6 +417,7 @@ function CustomerApp() {
   const [toast, setToast] = useState("");
   const [cafes, setCafes] = useState([]);
   const [beans, setBeans] = useState([]);
+  const [banners, setBanners] = useState([]);
   const [catalogState, setCatalogState] = useState("loading");
   const [catalogError, setCatalogError] = useState("");
   const [catalogRetry, setCatalogRetry] = useState(0);

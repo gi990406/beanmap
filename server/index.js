@@ -388,6 +388,102 @@ function mapBannerAd(row) {
     imageUrl: "/api/banner-images/" + id,
     requestedAt: row.requested_at || null,
     reviewedAt: row.reviewed_at || null,
+function imageDimensions(content, mimeType) {
+  if (mimeType === "image/png") {
+    if (content.length < 24 || content.readUInt32BE(8) !== 13 || content.toString("ascii", 12, 16) !== "IHDR") return null;
+    return { width: content.readUInt32BE(16), height: content.readUInt32BE(20) };
+  }
+  if (mimeType === "image/jpeg") {
+    let offset = 2;
+    while (offset + 4 <= content.length) {
+      if (content[offset] !== 0xff) {
+        offset += 1;
+        continue;
+      }
+      while (content[offset] === 0xff) offset += 1;
+      const marker = content[offset];
+      offset += 1;
+      if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) continue;
+      if (offset + 2 > content.length) return null;
+      const segmentLength = content.readUInt16BE(offset);
+      if (segmentLength < 2 || offset + segmentLength > content.length) return null;
+      const isStartOfFrame = [0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker);
+      if (isStartOfFrame) {
+        if (segmentLength < 7) return null;
+        return { width: content.readUInt16BE(offset + 5), height: content.readUInt16BE(offset + 3) };
+      }
+      offset += segmentLength;
+      if (marker === 0xda) return null;
+    }
+    return null;
+  }
+  if (mimeType === "image/webp" && content.length >= 20) {
+    if (content.toString("ascii", 0, 4) !== "RIFF" || content.toString("ascii", 8, 12) !== "WEBP") return null;
+    let offset = 12;
+    while (offset + 8 <= content.length) {
+      const chunkType = content.toString("ascii", offset, offset + 4);
+      const chunkSize = content.readUInt32LE(offset + 4);
+      const dataOffset = offset + 8;
+      if (dataOffset + chunkSize > content.length) return null;
+      if (chunkType === "VP8X" && chunkSize >= 10) {
+        return {
+          width: 1 + content.readUIntLE(dataOffset + 4, 3),
+          height: 1 + content.readUIntLE(dataOffset + 7, 3),
+        };
+      }
+      if (chunkType === "VP8 " && chunkSize >= 10
+        && content[dataOffset + 3] === 0x9d && content[dataOffset + 4] === 0x01 && content[dataOffset + 5] === 0x2a) {
+        return {
+          width: content.readUInt16LE(dataOffset + 6) & 0x3fff,
+          height: content.readUInt16LE(dataOffset + 8) & 0x3fff,
+        };
+      }
+      if (chunkType === "VP8L" && chunkSize >= 5 && content[dataOffset] === 0x2f) {
+        const bits1 = content[dataOffset + 1];
+        const bits2 = content[dataOffset + 2];
+        const bits3 = content[dataOffset + 3];
+        const bits4 = content[dataOffset + 4];
+        return {
+          width: 1 + (((bits2 & 0x3f) << 8) | bits1),
+          height: 1 + (((bits4 & 0x0f) << 10) | (bits3 << 2) | ((bits2 & 0xc0) >> 6)),
+        };
+      }
+      offset = dataOffset + chunkSize + (chunkSize % 2);
+    }
+  }
+  return null;
+}
+
+function cafeBannerAdImageInput(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, "배너 이미지를 첨부해 주세요.");
+  const mimeType = String(value.mimeType || "").trim().toLocaleLowerCase("en-US");
+  if (!cafeMenuPhotoMimeTypes.has(mimeType)) throw new HttpError(400, "배너 이미지는 JPG, PNG 또는 WebP로 첨부해 주세요.");
+  const dataUrl = String(value.dataUrl || "");
+  const match = /^data:([^;,]+);base64,((?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?)$/.exec(dataUrl);
+  if (!match || match[1] !== mimeType) throw new HttpError(400, "배너 이미지를 읽지 못했어요. 다시 첨부해 주세요.");
+  const content = Buffer.from(match[2], "base64");
+  if (!content.length || content.length > cafeBannerAdMaxBytes || Number(value.size) !== content.length) {
+    throw new HttpError(400, "배너 이미지는 5MB 이하로 첨부해 주세요.");
+  }
+  const validSignature = mimeType === "image/jpeg"
+    ? content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff
+    : mimeType === "image/png"
+      ? content.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+      : content.length >= 12 && content.toString("ascii", 0, 4) === "RIFF" && content.toString("ascii", 8, 12) === "WEBP";
+  if (!validSignature) throw new HttpError(400, "사진 파일 형식을 확인해 주세요.");
+  const dimensions = imageDimensions(content, mimeType);
+  if (!dimensions?.width || !dimensions?.height) throw new HttpError(400, "이미지 크기를 확인할 수 없어요. JPG, PNG 또는 WebP 원본을 첨부해 주세요.");
+  if (dimensions.width < cafeBannerAdMinimumWidth
+    || dimensions.width > cafeBannerAdMaximumWidth
+    || dimensions.height > cafeBannerAdMaximumHeight) {
+    throw new HttpError(400, "배너 이미지 가로는 600~12,000px, 세로는 6,000px 이하로 첨부해 주세요.");
+  }
+  if (dimensions.width < dimensions.height * cafeBannerAdMinimumAspectRatio) {
+    throw new HttpError(400, "배너 이미지는 가로가 세로의 2배 이상이어야 해요.");
+  }
+  return { mimeType, content, ...dimensions };
+}
+
   };
   if (row.requester_name !== undefined) {
     banner.requester = {
@@ -1801,6 +1897,56 @@ async function handleApi(req, res) {
         : base.intro || "";
       const openingHours = Object.hasOwn(body, "openingHours")
         ? body.openingHours === null || body.openingHours === "" ? null : JSON.stringify(body.openingHours)
+  if (path === "/api/owner/banner-ads" && req.method === "GET") {
+    requireRole(user, "owner");
+    const [rows] = await pool.execute(
+      "SELECT ad.*, c.place_name AS cafe_name, c.address AS cafe_address, requester.display_name AS requester_name, requester.email AS requester_email " +
+      "FROM cafe_banner_ads ad " +
+      "JOIN cafe_memberships membership ON membership.cafe_id = ad.cafe_id AND membership.user_id = ? AND membership.status = 'active' " +
+      "JOIN cafes c ON c.id = ad.cafe_id JOIN users requester ON requester.id = ad.requested_by " +
+      "ORDER BY ad.requested_at DESC, ad.id DESC LIMIT 200",
+      [user.id],
+    );
+    return json(res, 200, { bannerAds: rows.map((row) => mapBannerAd(row)) });
+  }
+
+  const ownerBannerAdMatch = path.match(/^\/api\/owner\/cafes\/(\d+)\/banner-ads$/);
+  if (ownerBannerAdMatch && req.method === "POST") {
+    requireRole(user, "owner");
+    const cafeId = positiveId(ownerBannerAdMatch[1], "카페");
+    const body = await requestBody(req, 7 * 1024 * 1024);
+    const image = cafeBannerAdImageInput(body.image);
+    const connection = await pool.getConnection();
+    let bannerId;
+    try {
+      await connection.beginTransaction();
+      const [cafes] = await connection.execute(
+        "SELECT c.status FROM cafes c JOIN cafe_memberships membership ON membership.cafe_id = c.id " +
+        "WHERE c.id = ? AND membership.user_id = ? AND membership.status = 'active' LIMIT 1 FOR UPDATE",
+        [cafeId, user.id],
+      );
+      if (!cafes[0]) throw new HttpError(403, "관리자 승인 후 카페 배너 광고를 신청할 수 있어요.");
+      if (cafes[0].status !== "published") throw new HttpError(409, "카페 공개 승인 후 배너 광고를 신청할 수 있어요.");
+      const [pending] = await connection.execute(
+        "SELECT id FROM cafe_banner_ads WHERE cafe_id = ? AND status = 'pending' LIMIT 1 FOR UPDATE",
+        [cafeId],
+      );
+      if (pending.length) throw new HttpError(409, "이 카페의 배너 광고 신청을 이미 검토하고 있어요.");
+      const [created] = await connection.execute(
+        "INSERT INTO cafe_banner_ads (cafe_id, requested_by, image_mime_type, image_width, image_height, image_content) VALUES (?, ?, ?, ?, ?, ?)",
+        [cafeId, user.id, image.mimeType, image.width, image.height, image.content],
+      );
+      bannerId = created.insertId;
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+    return json(res, 201, { bannerAd: { id: String(bannerId), cafeId: String(cafeId), status: "pending" } });
+  }
+
         : base.opening_hours === null ? null : JSON.stringify(jsonValue(base.opening_hours, null));
       let tags = base.tags === null ? [] : jsonValue(base.tags, []);
       if (Object.hasOwn(body, "tags")) {
@@ -2187,11 +2333,68 @@ async function handleApi(req, res) {
     const document = rows[0];
     if (!document) throw new HttpError(404, "첨부된 사업자등록증을 찾지 못했어요.");
     const fallbackName = document.file_name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+  if (path === "/api/admin/banner-ads" && req.method === "GET") {
+    requireRole(user, "admin");
+    const requestedStatus = url.searchParams.get("status");
+    const status = ["pending", "approved", "rejected", "inactive"].includes(requestedStatus) ? requestedStatus : "";
+    const where = status ? "WHERE ad.status = ?" : "";
+    const [rows] = await pool.execute(
+      "SELECT ad.*, c.place_name AS cafe_name, c.address AS cafe_address, c.status AS cafe_status, " +
+      "requester.display_name AS requester_name, requester.email AS requester_email " +
+      "FROM cafe_banner_ads ad JOIN cafes c ON c.id = ad.cafe_id " +
+      "JOIN users requester ON requester.id = ad.requested_by " + where +
+      " ORDER BY CASE ad.status WHEN 'pending' THEN 0 ELSE 1 END, ad.requested_at DESC LIMIT 200",
+      status ? [status] : [],
+    );
+    return json(res, 200, { bannerAds: rows.map((row) => mapBannerAd(row)) });
+  }
+
+  const adminBannerAdMatch = path.match(/^\/api\/admin\/banner-ads\/(\d+)$/);
+  if (adminBannerAdMatch && req.method === "PATCH") {
+    requireRole(user, "admin");
+    const bannerId = positiveId(adminBannerAdMatch[1], "배너 광고");
+    const body = await requestBody(req, 8 * 1024);
+    const decision = String(body.decision || "");
+    if (!["approve", "reject"].includes(decision)) throw new HttpError(400, "배너 광고 검토 결과를 확인해 주세요.");
+    const reviewNote = optionalText(body.note || "", "관리자 검토 메모", 500);
+    const nextStatus = decision === "approve" ? "approved" : "rejected";
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [rows] = await connection.execute(
+        "SELECT cafe_id, status FROM cafe_banner_ads WHERE id = ? LIMIT 1 FOR UPDATE",
+        [bannerId],
+      );
+      const current = rows[0];
+      if (!current) throw new HttpError(404, "배너 광고 신청을 찾지 못했어요.");
+      if (current.status !== "pending") throw new HttpError(409, "검토 대기 중인 배너 광고만 처리할 수 있어요.");
+      if (decision === "approve") {
+        await connection.execute(
+          "UPDATE cafe_banner_ads SET status = 'inactive', reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP " +
+          "WHERE cafe_id = ? AND status = 'approved' AND id <> ?",
+          [user.id, current.cafe_id, bannerId],
+        );
+      }
+      await connection.execute(
+        "UPDATE cafe_banner_ads SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?",
+        [nextStatus, reviewNote, user.id, bannerId],
+      );
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+    return json(res, 200, { bannerAd: { id: String(bannerId), status: nextStatus, reviewNote } });
+  }
+
     res.writeHead(200, {
       "Content-Type": document.mime_type,
       "Content-Length": Number(document.file_size),
       "Content-Disposition": `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodeURIComponent(document.file_name)}`,
       "Cache-Control": "no-store",
+    const [[bannerAds]] = await pool.query("SELECT COUNT(*) AS total FROM cafe_banner_ads WHERE status = 'pending'");
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "strict-origin-when-cross-origin",
     });
@@ -2795,3 +2998,5 @@ start().catch(async (error) => {
   await pool.end();
   process.exit(1);
 });
+  await ensureCafeBannerAdsSchema();
+  await ensureCustomerReviewsSchema();
