@@ -76,6 +76,7 @@ import com.beanmap.android.data.CustomerPreferences
 import com.beanmap.android.data.PickupReservation
 import java.text.NumberFormat
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -604,7 +605,7 @@ private fun PickupBookingDialog(
                         val datePicker = DatePickerDialog(
                             context,
                             { _, year, month, day ->
-                                val selectedDate = pickupAt.withYear(year).withMonth(month + 1).withDayOfMonth(day)
+                                val selectedDate = LocalDate.of(year, month + 1, day).atTime(pickupAt.toLocalTime())
                                 TimePickerDialog(
                                     context,
                                     { _, hour, minute -> pickupAt = selectedDate.withHour(hour).withMinute(minute) },

@@ -112,7 +112,7 @@ private fun NativeKakaoMap(center: MapCenter, modifier: Modifier, onMapError: (S
         }
     }
 
-    LaunchedEffect(center.latitude, center.longitude) {
+    LaunchedEffect(map, center.latitude, center.longitude) {
         map?.moveCamera(CameraUpdateFactory.newCenterPosition(LatLng.from(center.latitude, center.longitude)))
     }
 
