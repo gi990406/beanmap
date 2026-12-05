@@ -73,7 +73,7 @@ function makeCafeClusterContent(group, selectedId, onSelect) {
   return root;
 }
 
-export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = false, center, userPosition, viewportRevision, onSearchHere, searchHereLabel = "현재 지도에서 검색", onMyLocation, locating = false, onOpenMap }) {
+export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = false, center, userPosition, viewportRevision, onSearchHere, searchHereLabel = "현재 지도에서 검색", onMyLocation, myLocationLabel = "내 위치", locating = false, onOpenMap }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const overlaysRef = useRef([]);
@@ -232,7 +232,7 @@ export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = 
         const mapCenter = mapRef.current?.getCenter();
         if (mapCenter) onSearchHere({ latitude: mapCenter.getLat(), longitude: mapCenter.getLng() });
       }}><Icon name="search" size={15} />{searchHereLabel}</button>}
-      {onMyLocation && <button type="button" className="map-control-button map-location-button" onClick={onMyLocation} disabled={locating} aria-label={locating ? "현재 위치를 확인하고 있어요" : "내 위치로 이동"}><Icon name="pin" size={16} />내 위치</button>}
+      {onMyLocation && <button type="button" className="map-control-button map-location-button" onClick={onMyLocation} disabled={locating} aria-label={locating ? "현재 위치를 확인하고 있어요" : `${myLocationLabel} 주변 카페 다시 검색`}><Icon name="pin" size={16} />{myLocationLabel}</button>}
       {!expanded && onOpenMap && <button type="button" className="map-control-button map-preview-button" onClick={onOpenMap}><Icon name="map" size={15} />지도 보기<Icon name="arrow" size={15} /></button>}
     </div>
   </div>;

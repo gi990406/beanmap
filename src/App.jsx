@@ -419,10 +419,26 @@ function CustomerApp() {
 
   const exploring = !page && activeTab === "explore";
   const mapLocation = useForegroundLocation(exploring, true);
+  const [locationRefreshPending, setLocationRefreshPending] = useState(false);
+  const locationRefreshStartedRef = useRef(false);
   const searchText = query.trim();
   const { center, keyword } = planCafeSearch({ query: searchText, filter, position: mapLocation.position, mapCenter: searchCenter });
-  const locating = exploring && !searchText && !searchCenter && ["idle", "requesting", "paused"].includes(mapLocation.status);
+  const locating = exploring && (locationRefreshPending || (!searchText && !searchCenter && ["idle", "requesting", "paused"].includes(mapLocation.status)));
   const cafeSearch = useKakaoCafeSearch({ enabled: exploring && !locating, keyword, center });
+
+  useEffect(() => {
+    if (!locationRefreshPending) return;
+    if (["denied", "unavailable", "unsupported", "insecure"].includes(mapLocation.status)) {
+      locationRefreshStartedRef.current = false;
+      setLocationRefreshPending(false);
+    } else if (mapLocation.status === "requesting") {
+      locationRefreshStartedRef.current = true;
+    } else if (locationRefreshStartedRef.current && mapLocation.status === "ready" && mapLocation.position) {
+      locationRefreshStartedRef.current = false;
+      setLocationRefreshPending(false);
+      setViewportRevision((value) => value + 1);
+    }
+  }, [locationRefreshPending, mapLocation.status, mapLocation.position]);
   const registeredForQuery = registeredSearch?.query === searchText ? registeredSearch : null;
   const visibleCafes = useMemo(() => {
     if (!exploring || locating) return [];
@@ -459,8 +475,9 @@ function CustomerApp() {
 
   function returnToMyLocation() {
     updateCafeQuery("");
-    setViewportRevision((value) => value + 1);
-    if (!mapLocation.position) mapLocation.retry();
+    locationRefreshStartedRef.current = false;
+    setLocationRefreshPending(true);
+    mapLocation.retry();
   }
   const savedCafeList = useMemo(() => Object.values(favoriteCafes).filter((cafe) => cafe?.isKakaoPlace && favorites.includes(cafe.id)), [favoriteCafes, favorites]);
 
@@ -631,7 +648,7 @@ function ExplorePage({ viewportRevision, center, userPosition, locationStatus, s
     </div>
     {profileError && <div className="search-error" role="status"><span>{profileError}</span><button type="button" onClick={onRetrySearch}>다시 시도</button></div>}
     {viewMode === "list" ? <>
-      <div className="map-preview-wrap"><KakaoMapScene viewportRevision={viewportRevision} cafes={cafes} selectedId={selected?.id} onSelect={(cafe) => selectCafe(cafe, true)} center={center} userPosition={userPosition} onSearchHere={onSearchHere} searchHereLabel="이 위치에서 재검색" onMyLocation={onMyLocation} locating={locating} onOpenMap={() => setViewMode("map")} /></div>
+      <div className="map-preview-wrap"><KakaoMapScene viewportRevision={viewportRevision} cafes={cafes} selectedId={selected?.id} onSelect={(cafe) => selectCafe(cafe, true)} center={center} userPosition={userPosition} onSearchHere={onSearchHere} searchHereLabel="이 위치에서 재검색" onMyLocation={onMyLocation} myLocationLabel="현위치 재검색" locating={locating} onOpenMap={() => setViewMode("map")} /></div>
       <div className="results-heading"><h2>{query.trim() ? "검색한 카페" : "이 근처 카페"}</h2><span>{resultMessage}</span></div>
       {searchState === "error" && <div className="search-error" role="alert"><span>{searchError}</span><button type="button" onClick={onRetrySearch}>다시 검색</button></div>}
       {cafes.length ? <><div className="cafe-list">{cafes.map((cafe) => <CafeCard key={cafe.id} cafe={cafe} bean={cafe.beans?.[0]} crowd={crowds[cafe.kakaoId || cafe.kakaoPlaceId]} crowdLoading={crowdLoading} crowdError={crowdError} onReport={onReport} onRequireLogin={onRequireLogin} onOpen={onOpenCafe} onOpenBean={onOpenBean} isFavorite={favorites.includes(cafe.id)} onFavorite={onFavorite} isSelected={selected?.id === cafe.id} />)}</div>{hasMore && <button className="load-more-button" onClick={onLoadMore} disabled={searchState === "loading"}>{searchState === "loading" ? "불러오는 중…" : "카페 더 보기"}</button>}</>
