@@ -287,7 +287,7 @@ function CrowdReportControl({ cafe, onReport, onRequireLogin, compact = false })
     }} aria-expanded={open}>
       {open ? "닫기" : "혼잡도 제보"}
     </button>
-    {!cafe.beanmapCafeId && <small>서버에서 위치를 확인할 수 있는 BEANMAP 등록 카페만 현장 혼잡도를 제보할 수 있어요.</small>}
+    {!cafe.beanmapCafeId && <small>서버에서 위치를 확인할 수 있는 공개 승인된 BEANMAP 카페만 현장 혼잡도를 제보할 수 있어요.</small>}
     {open && <div className="crowd-report-options" role="group" aria-label={`${cafe.name} 현재 혼잡도`} aria-busy={busy || accessState === "checking" || locationState === "checking"}>
       <span role="status" aria-live="polite">{loginRequired ? "로그인한 일반 회원만 혼잡도를 제보할 수 있어요." : accessState === "checking" ? "회원 상태를 확인하고 있어요…" : accessState === "error" ? "회원 확인을 다시 시도해 주세요" : locationState === "verified" ? "현재 카페 현장으로 확인됐어요" : locationState === "checking" ? "카페 현장인지 확인하고 있어요…" : "현재 위치를 확인하면 제보할 수 있어요"}</span>
       {loginRequired && <button type="button" className="crowd-login-cta" onClick={onRequireLogin}>
@@ -327,6 +327,25 @@ function toCustomerCafe(cafe) {
     menus: cafe.menus || [],
     distance: "",
   };
+}
+
+function beanOpenedFromCafe(bean, cafe) {
+  const profile = cafe.beanmapProfile || cafe;
+  const relatedCafe = {
+    ...profile,
+    id: cafe.beanmapCafeId || profile.id,
+    kakaoPlaceId: profile.kakaoPlaceId || cafe.kakaoId || cafe.kakaoPlaceId,
+    name: cafe.name || profile.name,
+    address: cafe.address || profile.address,
+    roadAddress: cafe.roadAddress || profile.roadAddress,
+  };
+  if (!relatedCafe.id || !relatedCafe.kakaoPlaceId) return bean;
+
+  const cafes = [...(Array.isArray(bean.cafes) ? bean.cafes : [])];
+  const existingIndex = cafes.findIndex((item) => String(item.id) === String(relatedCafe.id));
+  if (existingIndex === -1) cafes.push(relatedCafe);
+  else cafes[existingIndex] = { ...cafes[existingIndex], ...relatedCafe };
+  return { ...bean, cafes };
 }
 
 function cafeMenuPhotoUrl(menu) {
@@ -421,13 +440,62 @@ function CustomerApp() {
   const [catalogState, setCatalogState] = useState("loading");
   const [catalogError, setCatalogError] = useState("");
   const [catalogRetry, setCatalogRetry] = useState(0);
+  const [account, setAccount] = useState(null);
+  const [accountState, setAccountState] = useState("loading");
+  const [accountError, setAccountError] = useState("");
+  const [preferences, setPreferences] = useState(emptyCustomerPreferences);
+  const [preferencesState, setPreferencesState] = useState("idle");
+  const [preferencesError, setPreferencesError] = useState("");
+  const [preferencesRevision, setPreferencesRevision] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiRequest("/auth/me").then(({ user }) => {
+      if (cancelled) return;
+      setAccount(user || null);
+      setAccountError("");
+    }).catch((error) => {
+      if (cancelled) return;
+      setAccount(null);
+      setAccountError(error.message);
+    }).finally(() => {
+      if (!cancelled) setAccountState("ready");
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (accountState !== "ready") return undefined;
+    if (account?.role !== "customer") {
+      setPreferences(emptyCustomerPreferences);
+      setPreferencesState("idle");
+      setPreferencesError("");
+      return undefined;
+    }
+
+    let cancelled = false;
+    setPreferences(emptyCustomerPreferences);
+    setPreferencesState("loading");
+    setPreferencesError("");
+    apiRequest("/my/preferences").then(({ preferences: savedPreferences }) => {
+      if (cancelled) return;
+      setPreferences(savedPreferences || emptyCustomerPreferences);
+      setPreferencesState("ready");
+    }).catch((error) => {
+      if (cancelled) return;
+      setPreferences(emptyCustomerPreferences);
+      setPreferencesError(error.message);
+      setPreferencesState("error");
+    });
+    return () => { cancelled = true; };
+  }, [accountState, account?.id, account?.role, preferencesRevision]);
 
   const hasLocatedOwnerCafe = cafes.some((cafe) => cafeCoordinates(cafe) !== null);
   const foregroundLocation = useForegroundLocation(!page && activeTab === "home" && catalogState === "success" && hasLocatedOwnerCafe);
   const nearestOwnerCafe = useMemo(() => findNearestOwnerCafe(cafes, foregroundLocation.position), [cafes, foregroundLocation.position]);
   const cafeRecommendations = useMemo(
-    () => recommendCafes(cafes, favorites, favoriteCafes, foregroundLocation.position),
-    [cafes, favorites, favoriteCafes, foregroundLocation.position],
+    () => recommendCafes(cafes, favorites, favoriteCafes, foregroundLocation.position, 3, preferences),
+    [cafes, favorites, favoriteCafes, foregroundLocation.position, preferences],
   );
 
   const exploring = !page && activeTab === "explore";
@@ -614,7 +682,7 @@ function CustomerApp() {
     <div className="desktop-frame">
       <aside className="side-nav" aria-label="주 메뉴"><img className="side-mark" src="/beanmap-mark.svg" alt="" />{navItems.map((item) => <button key={item.id} className={activeTab === item.id && !page ? "active" : ""} onClick={() => goTab(item.id)}><Icon name={item.icon} size={20} /><span>{item.label}</span></button>)}</aside>
       <main id="main-content" className="main-content">
-        {page?.type === "cafe" && <CafeDetail cafe={currentCafe} beans={currentCafe.beans || []} account={account} crowd={crowd.crowds[currentCafe.kakaoId || currentCafe.kakaoPlaceId]} crowdLoading={crowd.loadState === "loading"} crowdError={crowd.loadError} onReport={crowd.submitReport} onRequireLogin={() => goTab("my")} favorite={favorites.includes(currentCafe.id)} onBack={closePage} onFavorite={() => toggleFavorite(currentCafe.id, currentCafe)} onOpenBean={(bean) => openPage("bean", bean)} />}
+        {page?.type === "cafe" && <CafeDetail cafe={currentCafe} beans={currentCafe.beans || []} account={account} crowd={crowd.crowds[currentCafe.kakaoId || currentCafe.kakaoPlaceId]} crowdLoading={crowd.loadState === "loading"} crowdError={crowd.loadError} onReport={crowd.submitReport} onRequireLogin={() => goTab("my")} favorite={favorites.includes(currentCafe.id)} onBack={closePage} onFavorite={() => toggleFavorite(currentCafe.id, currentCafe)} onOpenBean={(bean) => openPage("bean", beanOpenedFromCafe(bean, currentCafe))} />}
         {page?.type === "bean" && <BeanDetail bean={currentBean} cafes={(currentBean.cafes || []).map((cafe) => toCustomerCafe({ ...cafe, beans: [currentBean] }))} account={account} onRequireLogin={() => goTab("my")} onBack={closePage} onAdd={() => addToCart(currentBean)} onOpenCafe={(cafe) => openPage("cafe", cafe)} />}
         {page?.type === "cart" && <CartPage lines={cartLines} onBack={closePage} onQuantity={changeQuantity} onBrowse={() => goTab("beans")} total={cartTotal} onGoReservations={() => goTab("waiting")} onBooked={(ids) => {
           const bookedIds = new Set(ids.map(String));
@@ -812,40 +880,64 @@ function WaitingPage({ onExplore, onGoBeans, onGoMy }) {
   const [accountState, setAccountState] = useState("loading");
   const [reservations, setReservations] = useState([]);
   const [error, setError] = useState("");
+  const [cancelError, setCancelError] = useState("");
   const [busyId, setBusyId] = useState("");
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setAccountState("loading");
-    Promise.all([apiRequest("/auth/me"), apiRequest("/my/reservations")]).then(([, response]) => {
-      if (!cancelled) { setReservations(response.reservations || []); setError(""); }
-    }).catch((requestError) => {
-      if (!cancelled) {
-        setReservations([]);
-        setError(requestError.message);
+    setError("");
+    setCancelError("");
+    async function loadReservations() {
+      try {
+        const { user } = await apiRequest("/auth/me");
+        if (cancelled) return;
+        if (!user) {
+          setReservations([]);
+          setAccountState("guest");
+          return;
+        }
+        if (user.role !== "customer") {
+          setReservations([]);
+          setAccountState("not-customer");
+          return;
+        }
+        const response = await apiRequest("/my/reservations");
+        if (!cancelled) {
+          setReservations(response.reservations || []);
+          setAccountState("ready");
+        }
+      } catch (requestError) {
+        if (!cancelled) {
+          setReservations([]);
+          setError(requestError.message);
+          setAccountState("error");
+        }
       }
-    }).finally(() => { if (!cancelled) setAccountState("ready"); });
+    }
+    loadReservations();
     return () => { cancelled = true; };
   }, [revision]);
 
   async function cancelReservation(id) {
     setBusyId(id);
-    setError("");
+    setCancelError("");
     try {
       await apiRequest(`/my/reservations/${id}`, { method: "PATCH", body: { status: "cancelled" } });
       setRevision((current) => current + 1);
-    } catch (requestError) { setError(requestError.message); }
+    } catch (requestError) { setCancelError(requestError.message); }
     finally { setBusyId(""); }
   }
 
   return <section className="waiting-page"><PageHeading title="예약 · 대기" lead="카페 상품을 현장 수령으로 예약하고 진행 상태를 확인해요." />
     <div className="wait-intro"><span className="wait-icon"><Icon name="clock" size={25} /></span><h2>카페에서 만나 받아 가세요</h2><p>원두와 콜드브루 원액은 장바구니에서 카페와 방문 시간을 골라 예약할 수 있어요. 선결제는 결제사 연동 후 제공됩니다.</p><button type="button" className="button-secondary" onClick={onGoBeans}>상품 둘러보기<Icon name="arrow" size={16} /></button></div>
     {accountState === "loading" ? <div className="search-progress" role="status"><span className="loading-dot" />내 예약을 불러오고 있어요…</div>
-      : error.includes("로그인") ? <div className="reservation-login-prompt"><strong>로그인하면 예약할 수 있어요.</strong><p>일반 회원 계정으로 로그인한 뒤 예약을 요청해 주세요.</p><button type="button" className="button-secondary" onClick={onGoMy}>마이페이지에서 로그인</button></div>
-        : error ? <div className="search-error" role="alert"><span>{error}</span><button type="button" onClick={() => setRevision((current) => current + 1)}>다시 불러오기</button></div>
-          : reservations.length ? <section className="customer-reservations"><div className="results-heading"><h2>내 예약</h2><span>{reservations.length}건</span></div><div className="customer-reservation-list">{reservations.map((reservation) => <ReservationRow key={reservation.id} reservation={reservation} onCancel={cancelReservation} busy={busyId === reservation.id} />)}</div>{error && <p className="reservation-error" role="alert">{error}</p>}</section>
-            : <EmptyState title="예약 내역이 없어요" body="공개된 상품을 담고 카페와 방문 시간을 정해 보세요." action={onExplore} label="카페 찾아보기" />}
+      : accountState === "guest" ? <div className="reservation-login-prompt"><strong>로그인하면 예약할 수 있어요.</strong><p>일반 회원 계정으로 로그인한 뒤 예약을 요청해 주세요.</p><button type="button" className="button-secondary" onClick={onGoMy}>마이페이지에서 로그인</button></div>
+        : accountState === "not-customer" ? <div className="reservation-login-prompt"><strong>일반 회원 계정에서 예약 내역을 확인할 수 있어요.</strong><p>현재 계정에는 고객 예약 메뉴가 제공되지 않습니다.</p><button type="button" className="button-secondary" onClick={onGoMy}>마이페이지에서 계정 확인</button></div>
+          : accountState === "error" ? <div className="search-error" role="alert"><span>{error}</span><button type="button" onClick={() => setRevision((current) => current + 1)}>다시 불러오기</button></div>
+            : <>{cancelError && <p className="reservation-error" role="alert">{cancelError}</p>}{reservations.length ? <section className="customer-reservations"><div className="results-heading"><h2>내 예약</h2><span>{reservations.length}건</span></div><div className="customer-reservation-list">{reservations.map((reservation) => <ReservationRow key={reservation.id} reservation={reservation} onCancel={cancelReservation} busy={busyId === reservation.id} />)}</div></section>
+              : <EmptyState title="예약 내역이 없어요" body="공개된 상품을 담고 카페와 방문 시간을 정해 보세요." action={onExplore} label="카페 찾아보기" />}</>}
   </section>;
 }
 
@@ -1117,15 +1209,24 @@ function CafeDetail({ cafe, beans, account, crowd, crowdLoading, crowdError, onR
         <strong className="cafe-menu-price">{formatPrice(menu.price)}</strong>
       </article>)}</div> : <p className="muted-copy no-linked-bean">공개된 메뉴가 없어요.</p>}
     </section>}
+    {menus.length > 0 && <div className="cafe-menu-review-picker">
+      <label htmlFor={menuReviewSelectId}>메뉴 리뷰 읽기·쓰기</label>
+      <select id={menuReviewSelectId} value={selectedMenuReviewId} onChange={(event) => setSelectedMenuReviewId(event.target.value)}>
+        <option value="">메뉴를 선택해 주세요</option>
+        {menus.map((menu) => <option key={menu.id} value={String(menu.id)}>{menu.name}</option>)}
+      </select>
+    </div>}
+    {selectedMenuReview && <ReviewSection key={selectedMenuReview.id} targetType="menu" targetId={selectedMenuReview.id} targetName={selectedMenuReview.name} title={selectedMenuReview.name + " 리뷰"} account={account} onRequireLogin={onRequireLogin} />}
+    <ReviewSection targetType="cafe" targetId={cafe.kakaoId || cafe.kakaoPlaceId} targetName={cafe.name} title="카페 리뷰" account={account} onRequireLogin={onRequireLogin} />
     <div className="trust-panel"><Icon name="pin" size={18} /><div><strong>정보 출처</strong><p>장소·주소·전화번호는 카카오 장소 정보, 소개·영업시간·메뉴·상품은 카페가 공개한 정보예요. 영업 여부와 최신 운영 시간은 방문 전에 확인해 주세요.</p></div></div>
-    {cafe.placeUrl && <a className="button-primary full place-info-link" href={cafe.placeUrl} target="_blank" rel="noreferrer">장소 사진·정보 보기<Icon name="arrow" size={17} /></a>}
+    {safeExternalHttpUrl(cafe.placeUrl) && <a className="button-primary full place-info-link" href={safeExternalHttpUrl(cafe.placeUrl)} target="_blank" rel="noreferrer">장소 사진·정보 보기<Icon name="arrow" size={17} /></a>}
     <div className="detail-section-head"><div><h2>이 카페의 커피</h2><p>카페가 공개한 원두와 콜드브루 원액이에요.</p></div></div>
     {beans.length ? beans.map((bean) => <button className="linked-bean-card" key={bean.id} onClick={() => onOpenBean(bean)}>{bean.image ? <img src={bean.image} alt="" /> : <span className="linked-bean-placeholder"><Icon name="bean" size={23} /></span>}<div><span>{productKind(bean)} · {bean.roaster || "로스터리 정보 없음"}</span><h3>{bean.name}</h3><p>{bean.flavor || bean.notes || bean.description || "상품 정보 없음"}</p><strong>{formatPrice(bean.price)} <small>· {formatProductQuantity(bean)}</small></strong></div><Icon name="chevron" size={18} /></button>)
       : <p className="muted-copy no-linked-bean">공개된 상품이 없어요.</p>}
   </section>;
 }
 
-function BeanDetail({ bean, cafes, onBack, onAdd, onOpenCafe }) {
+function BeanDetail({ bean, cafes, account, onRequireLogin, onBack, onAdd, onOpenCafe }) {
   const canPurchase = bean.price !== null && bean.price !== undefined;
   const specs = [
     ...(bean.productType === "cold_brew" ? [["용량", formatProductQuantity(bean)]] : [
@@ -1137,6 +1238,7 @@ function BeanDetail({ bean, cafes, onBack, onAdd, onOpenCafe }) {
     <div className="detail-overview bean-overview"><h1>{bean.name}</h1><p className="bean-roaster bean-detail-roaster">{bean.roaster || "로스터리 정보 없음"}</p><p className="bean-notes-large">{bean.flavor || bean.notes || "향미 정보 없음"}</p>{bean.description && <p className="bean-description">{bean.description}</p>}<div className="bean-detail-price"><strong>{formatPrice(bean.price)}</strong><span>{formatProductQuantity(bean)}</span></div><button className="button-primary full" onClick={onAdd} disabled={!canPurchase}><Icon name="cart" size={18} />{canPurchase ? "장바구니에 담기" : "가격 정보 없음"}</button><p className="muted-copy">장바구니에서 카페를 선택해 현장 수령 예약을 요청할 수 있어요.</p></div>
     <div className="bean-specs">{bean.aroma && <div><span>향</span><strong>{bean.aroma}</strong></div>}{specs.map(([label, value]) => <div key={label}><span>{label}</span><strong>{value || "정보 없음"}</strong></div>)}<div><span>향미</span><strong>{bean.flavor || bean.notes || "정보 없음"}</strong></div></div>
     <div className="trust-panel"><Icon name="coffee" size={18} /><div><strong>점주가 등록한 상품 정보</strong><p>상품 종류, 설명, 향, 향미, 용량과 가격은 점주가 입력하고 공개한 정보예요.</p></div></div>
+    <ReviewSection targetType="bean" targetId={bean.id} targetName={bean.name} title={bean.productType === "cold_brew" ? "콜드브루 리뷰" : "원두 리뷰"} account={account} onRequireLogin={onRequireLogin} />
     <div className="detail-section-head"><div><h2>이 상품을 만날 수 있는 곳</h2><p>이 상품을 공개한 카페예요.</p></div></div>
     {cafes.length ? cafes.map((cafe) => <button className="linked-cafe-card" key={cafe.id} onClick={() => onOpenCafe(cafe)}><span className="linked-cafe-placeholder"><Icon name="pin" size={19} /></span><span><strong>{cafe.name}</strong><small>{cafe.roadAddress || cafe.address}</small></span><Icon name="chevron" size={18} /></button>) : <p className="muted-copy">이 상품을 공개한 카페 정보가 없어요.</p>}
   </section>;
