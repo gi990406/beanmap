@@ -978,7 +978,7 @@ function OwnerCafePage({ onNavigate }) {
     {showClaim && <section className="ops-claim-panel"><div className="ops-section-heading"><h2>관리할 카페 찾기</h2><button onClick={() => { setShowClaim(false); setClaimPlace(null); }} aria-label="카페 검색 닫기"><Icon name="close" /></button></div><PlacePicker selected={claimPlace} onSelect={setClaimPlace} /><p className="ops-inline-hint">카카오 장소를 선택한 뒤 관리 신청을 보내 주세요. 관리자 확인이 끝나면 카페가 계정에 연결돼요.</p><button className="ops-button-primary" disabled={!claimPlace || claimBusy} onClick={() => claimPlace && submitClaim(claimPlace)}>{claimBusy ? "신청 중…" : "이 카페 관리 신청"}</button></section>}
     <ErrorLine error={error} onRetry={() => setRevision((value) => value + 1)} />
     {loading ? <LoadingLine label="내 카페를 불러오고 있어요…" /> : cafes.length ? <div className="ops-owner-cafe-layout"><nav className="ops-owner-cafe-list" aria-label="내 카페 목록">{cafes.map((cafe) => <button className={selected?.id === cafe.id ? "selected" : ""} key={cafe.id} onClick={() => setSelectedId(cafe.id)}><span><strong>{cafe.name}</strong><small>{cafe.roadAddress || cafe.address}</small></span><Badge status={cafe.membershipStatus} /></button>)}</nav>
-      {selected && <OwnerCafeEditor cafe={selected} onSaved={() => setRevision((value) => value + 1)} onManageBeans={() => onNavigate("beans")} />}</div> : !showClaim && <Empty title="연결된 카페가 없어요" body="카카오 장소에서 본인 카페를 찾아 관리 권한을 신청해 주세요." action={() => setShowClaim(true)} actionLabel="카페 찾기" />}
+      {selected && <OwnerCafeEditor key={selected.id} cafe={selected} onSaved={() => setRevision((value) => value + 1)} onManageBeans={() => onNavigate("beans")} />}</div> : !showClaim && <Empty title="연결된 카페가 없어요" body="카카오 장소에서 본인 카페를 찾아 관리 권한을 신청해 주세요." action={() => setShowClaim(true)} actionLabel="카페 찾기" />}
   </section>;
 }
 
@@ -1119,6 +1119,7 @@ function OwnerMenuPage({ onNavigate }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
+  const createdMenuId = useRef("");
   const managedCafes = cafes.filter((cafe) => cafe.membershipStatus === "active");
   const selectedCafe = managedCafes.find((cafe) => cafe.id === selectedCafeId) || null;
   const menus = selectedCafe?.menus || [];
@@ -1126,7 +1127,6 @@ function OwnerMenuPage({ onNavigate }) {
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
     setError("");
     apiRequest("/owner/cafes").then(({ cafes: rows }) => {
       if (cancelled) return;
@@ -1136,13 +1136,17 @@ function OwnerMenuPage({ onNavigate }) {
       setSelectedCafeId((current) => activeRows.some((cafe) => cafe.id === current) ? current : activeRows[0]?.id || "");
       const allMenus = activeRows.flatMap((cafe) => cafe.menus || []);
       setSelectedMenuId((current) => allMenus.some((menu) => menu.id === current) ? current : allMenus[0]?.id || "");
-      setIsNew(false);
+      if (createdMenuId.current && allMenus.some((menu) => String(menu.id) === createdMenuId.current)) {
+        createdMenuId.current = "";
+        setIsNew(false);
+      }
     }).catch((requestError) => { if (!cancelled) setError(requestError.message); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [revision]);
 
   function selectCafe(cafeId) {
+    createdMenuId.current = "";
     setSelectedCafeId(cafeId);
     const nextCafe = managedCafes.find((cafe) => cafe.id === cafeId);
     setSelectedMenuId(nextCafe?.menus?.[0]?.id || "");
@@ -1153,8 +1157,8 @@ function OwnerMenuPage({ onNavigate }) {
     if (!selectedCafe) throw new Error("먼저 메뉴를 등록할 카페를 선택해 주세요.");
     if (isNew) {
       const { menu } = await apiRequest(`/owner/cafes/${selectedCafe.id}/menus`, { method: "POST", body: form });
+      createdMenuId.current = String(menu.id);
       setSelectedMenuId(menu.id);
-      setIsNew(false);
     } else if (selectedMenu) {
       await apiRequest(`/owner/cafes/${selectedCafe.id}/menus/${selectedMenu.id}`, { method: "PATCH", body: form });
     }
@@ -1164,12 +1168,14 @@ function OwnerMenuPage({ onNavigate }) {
   async function deleteMenu() {
     if (!selectedCafe || !selectedMenu) return;
     await apiRequest(`/owner/cafes/${selectedCafe.id}/menus/${selectedMenu.id}`, { method: "DELETE" });
+    createdMenuId.current = "";
     setSelectedMenuId("");
     setIsNew(false);
     setRevision((value) => value + 1);
   }
 
   function startNewMenu() {
+    createdMenuId.current = "";
     setSelectedMenuId("");
     setIsNew(true);
   }
@@ -1177,15 +1183,15 @@ function OwnerMenuPage({ onNavigate }) {
   return <section className="ops-owner-menus">
     <PageTitle title="메뉴 관리" lead="메뉴를 저장하면 공개돼요. 카페가 아직 공개되지 않았다면 카페 공개 후 고객에게 보여요." action={<div className="ops-toolbar-inline">{managedCafes.length > 0 && <Select label="메뉴를 관리할 카페" value={selectedCafeId} onChange={selectCafe} options={managedCafes.map((cafe) => ({ value: cafe.id, label: cafe.name }))} />}<button className="ops-button-primary" onClick={startNewMenu} disabled={!selectedCafe}><Icon name="plus" size={16} />메뉴 추가</button></div>} />
     <ErrorLine error={error} onRetry={() => setRevision((value) => value + 1)} />
-    {loading ? <LoadingLine label="카페 메뉴를 불러오고 있어요…" /> : managedCafes.length ? <div className="ops-member-layout ops-menu-layout">
+    {loading && !cafes.length ? <LoadingLine label="카페 메뉴를 불러오고 있어요…" /> : managedCafes.length ? <div className="ops-member-layout ops-menu-layout">
       <section className="ops-list-panel"><div className="ops-panel-head"><strong>{selectedCafe?.name || "메뉴 목록"}</strong><span>{menus.length}개</span></div>
         {menus.length ? <div className="ops-table-scroll"><table className="ops-table"><thead><tr><th>메뉴</th><th>가격</th><th>공개 상태</th></tr></thead><tbody>{menus.map((menu) => <tr key={menu.id} className={!isNew && selectedMenuId === menu.id ? "selected" : ""}>
-          <td data-label="메뉴"><button className="ops-row-name" aria-pressed={!isNew && selectedMenuId === menu.id} onClick={() => { setIsNew(false); setSelectedMenuId(menu.id); }}><strong>{menu.name}</strong><small>{menu.category || "분류 미등록"}</small></button></td>
+          <td data-label="메뉴"><button className="ops-row-name" aria-pressed={!isNew && selectedMenuId === menu.id} onClick={() => { createdMenuId.current = ""; setIsNew(false); setSelectedMenuId(menu.id); }}><strong>{menu.name}</strong><small>{menu.category || "분류 미등록"}</small></button></td>
           <td data-label="가격">{menu.price === null ? "가격 미등록" : formatKrw(menu.price)}</td>
           <td data-label="공개 상태"><Badge status={menu.status} /></td>
         </tr>)}</tbody></table></div> : <Empty title="등록한 메뉴가 없어요" body="메뉴 이름과 설명을 입력해 보세요. 공개 카페는 저장 후 고객에게 바로 보여요." action={startNewMenu} actionLabel="첫 메뉴 등록" />}
       </section>
-      {(isNew || selectedMenu) && <OwnerMenuEditor key={`${isNew ? "new" : selectedMenu?.id}-${selectedCafeId}`} menu={isNew ? null : selectedMenu} cafe={selectedCafe} onSave={saveMenu} onDelete={deleteMenu} />}
+      {(isNew || selectedMenu) && <OwnerMenuEditor key={selectedCafeId} menu={isNew ? null : selectedMenu} cafe={selectedCafe} onSave={saveMenu} onDelete={deleteMenu} />}
     </div> : <Empty title="먼저 카페 관리 권한을 승인받아 주세요" body="관리 권한이 활성화되면 해당 카페의 메뉴를 등록할 수 있어요." action={() => onNavigate("cafes")} actionLabel="내 카페 보기" />}
   </section>;
 }
@@ -1238,7 +1244,7 @@ function OwnerCafeEditor({ cafe, onSaved, onManageBeans }) {
     setPhotoError("");
     setTableCount(cafe.tableCount ?? "");
     setCrowdMultiplier(String(cafe.crowdMultiplier || 2));
-  }, [cafe.id, cafe.updatedAt, cafe.pendingProfileChange?.id, cafe.pendingProfileChange?.updatedAt]);
+  }, [cafe.id, cafe.pendingProfileChange?.id, cafe.pendingProfileChange?.updatedAt]);
 
   function selectCafePhotos(event) {
     const selected = [...(event.target.files || [])];
@@ -1352,13 +1358,13 @@ function OwnerBeanPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
+  const createdBeanId = useRef("");
   const selectedBean = beans.find((bean) => bean.id === selectedBeanId) || null;
   const managedCafes = cafes.filter((cafe) => cafe.membershipStatus === "active");
   const selectedCafe = managedCafes.find((cafe) => cafe.id === selectedCafeId) || null;
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
     setError("");
     Promise.all([apiRequest("/owner/cafes"), apiRequest("/owner/beans")]).then(([cafeResponse, beanResponse]) => {
       if (cancelled) return;
@@ -1369,12 +1375,16 @@ function OwnerBeanPage() {
       const activeCafeRows = cafeRows.filter((cafe) => cafe.membershipStatus === "active");
       setSelectedCafeId((current) => activeCafeRows.some((cafe) => cafe.id === current) ? current : activeCafeRows[0]?.id || "");
       setSelectedBeanId((current) => beanRows.some((bean) => bean.id === current) ? current : beanRows[0]?.id || "");
+      if (createdBeanId.current && beanRows.some((bean) => String(bean.id) === createdBeanId.current)) {
+        createdBeanId.current = "";
+        setIsNew(false);
+      }
     }).catch((requestError) => { if (!cancelled) setError(requestError.message); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [revision]);
 
-  function startNewBean() { setIsNew(true); setSelectedBeanId(""); }
+  function startNewBean() { createdBeanId.current = ""; setIsNew(true); setSelectedBeanId(""); }
 
   async function saveBean(form) {
     setError("");
@@ -1382,8 +1392,8 @@ function OwnerBeanPage() {
       if (isNew) {
         if (!selectedCafeId) throw new Error("먼저 원두를 연결할 카페를 선택해 주세요.");
         const { bean } = await apiRequest(`/owner/cafes/${selectedCafeId}/beans`, { method: "POST", body: form });
+        createdBeanId.current = String(bean.id);
         setSelectedBeanId(bean.id);
-        setIsNew(false);
       } else if (selectedBean) {
         await apiRequest(`/owner/beans/${selectedBean.id}`, { method: "PATCH", body: form });
       }
@@ -1404,11 +1414,11 @@ function OwnerBeanPage() {
   const relationship = selectedBean?.cafes?.find((cafe) => cafe.id === selectedCafeId);
   return <section><PageTitle title="상품 관리" lead="원두와 콜드브루 원액 정보를 작성해 관리 카페에 연결해요." action={<div className="ops-toolbar-inline"><Select label="연결할 카페" value={selectedCafeId} onChange={setSelectedCafeId} options={managedCafes.map((cafe) => ({ value: cafe.id, label: cafe.name }))} /><button className="ops-button-primary" onClick={startNewBean} disabled={!managedCafes.length}><Icon name="plus" size={16} />상품 추가</button></div>} />
     <ErrorLine error={error} onRetry={() => setRevision((value) => value + 1)} />
-    {loading ? <LoadingLine label="내 상품을 불러오고 있어요…" /> : cafes.length ? <div className="ops-member-layout"><section className="ops-list-panel"><div className="ops-panel-head"><strong>내 상품</strong><span>{beans.length}종</span></div>{beans.length ? <div className="ops-table-scroll"><table className="ops-table"><thead><tr><th>상품</th><th>카페 연결</th><th>가격</th><th>공개</th></tr></thead><tbody>{beans.map((bean) => {
+    {loading && !cafes.length ? <LoadingLine label="내 상품을 불러오고 있어요…" /> : cafes.length ? <div className="ops-member-layout"><section className="ops-list-panel"><div className="ops-panel-head"><strong>내 상품</strong><span>{beans.length}종</span></div>{beans.length ? <div className="ops-table-scroll"><table className="ops-table"><thead><tr><th>상품</th><th>카페 연결</th><th>가격</th><th>공개</th></tr></thead><tbody>{beans.map((bean) => {
       const link = bean.cafes?.find((cafe) => cafe.id === selectedCafeId);
-      return <tr key={bean.id} className={!isNew && selectedBeanId === bean.id ? "selected" : ""}><td data-label="상품"><button className="ops-row-name" onClick={() => { setIsNew(false); setSelectedBeanId(bean.id); }}><strong>{bean.name}</strong><small>{bean.productType === "cold_brew" ? "콜드브루 원액" : "원두"} · {bean.roaster || "로스터리 미등록"}</small></button></td><td data-label="카페 연결">{link ? statusLabel(link.linkStatus) : "미연결"}</td><td data-label="가격">{formatKrw(bean.price)}</td><td data-label="공개"><Badge status={bean.status} /></td></tr>;
+      return <tr key={bean.id} className={!isNew && selectedBeanId === bean.id ? "selected" : ""}><td data-label="상품"><button className="ops-row-name" onClick={() => { createdBeanId.current = ""; setIsNew(false); setSelectedBeanId(bean.id); }}><strong>{bean.name}</strong><small>{bean.productType === "cold_brew" ? "콜드브루 원액" : "원두"} · {bean.roaster || "로스터리 미등록"}</small></button></td><td data-label="카페 연결">{link ? statusLabel(link.linkStatus) : "미연결"}</td><td data-label="가격">{formatKrw(bean.price)}</td><td data-label="공개"><Badge status={bean.status} /></td></tr>;
     })}</tbody></table></div> : <Empty title={managedCafes.length ? "등록한 상품이 없어요" : "카페 관리 승인 대기 중이에요"} body={managedCafes.length ? "상품 추가를 눌러 설명, 향미, 용량과 가격을 입력해 주세요." : "관리 권한이 승인되면 상품을 등록하고 카페에 연결할 수 있어요."} action={managedCafes.length ? startNewBean : undefined} actionLabel={managedCafes.length ? "첫 상품 등록" : undefined} />}</section>
-      {(isNew || selectedBean) && <OwnerBeanEditor key={`${isNew ? "new" : selectedBean?.id}-${selectedCafeId}`} bean={isNew ? null : selectedBean} cafe={selectedCafe} relationship={relationship} onSave={saveBean} onToggleLink={setLink} />}
+      {(isNew || selectedBean) && <OwnerBeanEditor key={selectedCafeId} bean={isNew ? null : selectedBean} cafe={selectedCafe} relationship={relationship} onSave={saveBean} onToggleLink={setLink} />}
     </div> : <Empty title="먼저 관리할 카페를 신청해 주세요" body="카페가 연결되면 그 카페의 원두를 등록할 수 있어요." action={() => { window.location.href = "/owner/cafes"; }} actionLabel="내 카페로 이동" />}
   </section>;
 }
@@ -1463,6 +1473,7 @@ function OwnerReservationPage() {
 
 function OwnerMenuEditor({ menu, cafe, onSave, onDelete }) {
   const fileInputRef = useRef(null);
+  const previousMenuId = useRef(menu?.id || "");
   const [form, setForm] = useState({ name: "", category: "", description: "", price: "" });
   const [photo, setPhoto] = useState(null);
   const [removePhoto, setRemovePhoto] = useState(false);
@@ -1473,13 +1484,15 @@ function OwnerMenuEditor({ menu, cafe, onSave, onDelete }) {
   const [photoError, setPhotoError] = useState("");
 
   useEffect(() => {
+    const createdTransition = !previousMenuId.current && Boolean(menu?.id);
+    previousMenuId.current = menu?.id || "";
     setForm(menu ? {
       name: menu.name || "", category: menu.category || "", description: menu.description || "",
       price: menu.price ?? "",
     } : { name: "", category: "", description: "", price: "" });
     setPhoto(null);
     setRemovePhoto(false);
-    setSaved(false);
+    if (!createdTransition) setSaved(false);
     setError("");
     setPhotoError("");
   }, [menu?.id]);
@@ -1576,18 +1589,21 @@ function OwnerMenuEditor({ menu, cafe, onSave, onDelete }) {
 
 function OwnerBeanEditor({ bean, cafe, relationship, onSave, onToggleLink }) {
   const emptyForm = { name: "", productType: "beans", roaster: "", description: "", aroma: "", flavor: "", notes: "", origin: "", process: "", roastProfile: "", weightGrams: "", volumeMl: "", price: "", image: "" };
+  const previousBeanId = useRef(bean?.id || "");
   const [form, setForm] = useState(emptyForm);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
+    const createdTransition = !previousBeanId.current && Boolean(bean?.id);
+    previousBeanId.current = bean?.id || "";
     setForm(bean ? {
       name: bean.name || "", productType: bean.productType || "beans", roaster: bean.roaster || "",
       description: bean.description || "", aroma: bean.aroma || "", flavor: bean.flavor || "", notes: bean.notes || "", origin: bean.origin || "",
       process: bean.process || "", roastProfile: bean.roastProfile || "", weightGrams: bean.weightGrams ?? "",
       volumeMl: bean.volumeMl ?? "", price: bean.price ?? "", image: bean.image || "",
     } : emptyForm);
-    setSaved(false);
+    if (!createdTransition) setSaved(false);
     setError("");
   }, [bean?.id]);
 
