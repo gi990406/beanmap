@@ -1584,7 +1584,7 @@ function OwnerMenuEditor({ menu, cafe, onSave, onDelete }) {
           {photoError && <p className="ops-business-document-error" role="alert">{photoError}</p>}
       </div>
       <ErrorLine error={error} />{saved && <p className="ops-form-success" role="status">{cafe?.status === "published" ? "저장했어요. 고객 화면에 바로 반영됐어요." : "저장했어요. 카페가 공개된 뒤 고객에게 보여요."}</p>}
-      <div className="ops-action-row">{menu && <button type="button" className="ops-button-secondary" onClick={removeMenu} disabled={busy}>메뉴 삭제</button>}<button className="ops-button-primary" disabled={busy || !cafe}>{busy ? "저장 중…" : menu ? "변경 내용 저장" : "메뉴 저장"}</button></div>
+      <div className="ops-action-row">{menu && <button type="button" className="ops-button-secondary" onClick={removeMenu} disabled={busy}>메뉴 삭제</button>}<button className="ops-button-primary" disabled={busy || !cafe || (saved && !menu)}>{busy ? "저장 중…" : menu ? "변경 내용 저장" : "메뉴 저장"}</button></div>
     </form>
   </aside>;
 }
@@ -1640,7 +1640,7 @@ function OwnerBeanEditor({ bean, cafe, relationship, onSave, onToggleLink }) {
       <Field label="가격(원)" type="number" min={0} max={100000000} value={form.price} onChange={change("price")} placeholder="가격 미등록" hint="가격을 입력하면 고객이 장바구니에 담아 현장 수령을 예약할 수 있어요." />
       <Field label="상품 이미지 주소" value={form.image} onChange={change("image")} placeholder="https://..." hint="선택 항목 · 공개 이미지의 HTTPS 주소를 입력해요." />
       <ErrorLine error={error} />{saved && <p className="ops-form-success" role="status">저장했어요. 상품 수정은 관리자 검토 후 다시 공개돼요.</p>}
-      <button className="ops-button-primary ops-button-wide" disabled={busy}>{busy ? "저장 중…" : bean ? "상품 정보 저장" : "상품 초안 저장"}</button>
+      <button className="ops-button-primary ops-button-wide" disabled={busy || (saved && !bean)}>{busy ? "저장 중…" : bean ? "상품 정보 저장" : "상품 초안 저장"}</button>
     </form>
     {bean && <div className="ops-link-control"><div><strong>{cafe?.name || "선택한 카페"} 연결</strong><small>{relationship?.linkStatus === "active" ? "고객 화면에 연결돼 있어요." : relationship?.linkStatus === "pending" ? "관리자 검토를 기다리고 있어요." : "이 카페에 원두를 연결해 주세요."}</small></div><button className="ops-button-secondary" onClick={onToggleLink}>{relationship && relationship.linkStatus !== "inactive" ? relationship.linkStatus === "pending" ? "연결 요청 취소" : "연결 해제" : "연결 요청"}</button></div>}
   </aside>;
