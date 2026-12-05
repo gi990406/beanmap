@@ -977,7 +977,7 @@ function OwnerCafePage({ onNavigate }) {
     {notice && <div className="ops-notice" role="status">{notice}<button onClick={() => setNotice("")} aria-label="알림 닫기"><Icon name="close" size={15} /></button></div>}
     {showClaim && <section className="ops-claim-panel"><div className="ops-section-heading"><h2>관리할 카페 찾기</h2><button onClick={() => { setShowClaim(false); setClaimPlace(null); }} aria-label="카페 검색 닫기"><Icon name="close" /></button></div><PlacePicker selected={claimPlace} onSelect={setClaimPlace} /><p className="ops-inline-hint">카카오 장소를 선택한 뒤 관리 신청을 보내 주세요. 관리자 확인이 끝나면 카페가 계정에 연결돼요.</p><button className="ops-button-primary" disabled={!claimPlace || claimBusy} onClick={() => claimPlace && submitClaim(claimPlace)}>{claimBusy ? "신청 중…" : "이 카페 관리 신청"}</button></section>}
     <ErrorLine error={error} onRetry={() => setRevision((value) => value + 1)} />
-    {loading ? <LoadingLine label="내 카페를 불러오고 있어요…" /> : cafes.length ? <div className="ops-owner-cafe-layout"><nav className="ops-owner-cafe-list" aria-label="내 카페 목록">{cafes.map((cafe) => <button className={selected?.id === cafe.id ? "selected" : ""} key={cafe.id} onClick={() => setSelectedId(cafe.id)}><span><strong>{cafe.name}</strong><small>{cafe.roadAddress || cafe.address}</small></span><Badge status={cafe.membershipStatus} /></button>)}</nav>
+    {loading && !cafes.length ? <LoadingLine label="내 카페를 불러오고 있어요…" /> : cafes.length ? <div className="ops-owner-cafe-layout"><nav className="ops-owner-cafe-list" aria-label="내 카페 목록">{cafes.map((cafe) => <button className={selected?.id === cafe.id ? "selected" : ""} key={cafe.id} onClick={() => setSelectedId(cafe.id)}><span><strong>{cafe.name}</strong><small>{cafe.roadAddress || cafe.address}</small></span><Badge status={cafe.membershipStatus} /></button>)}</nav>
       {selected && <OwnerCafeEditor key={selected.id} cafe={selected} onSaved={() => setRevision((value) => value + 1)} onManageBeans={() => onNavigate("beans")} />}</div> : !showClaim && <Empty title="연결된 카페가 없어요" body="카카오 장소에서 본인 카페를 찾아 관리 권한을 신청해 주세요." action={() => setShowClaim(true)} actionLabel="카페 찾기" />}
   </section>;
 }
@@ -1127,6 +1127,7 @@ function OwnerMenuPage({ onNavigate }) {
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     setError("");
     apiRequest("/owner/cafes").then(({ cafes: rows }) => {
       if (cancelled) return;
@@ -1365,6 +1366,7 @@ function OwnerBeanPage() {
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     setError("");
     Promise.all([apiRequest("/owner/cafes"), apiRequest("/owner/beans")]).then(([cafeResponse, beanResponse]) => {
       if (cancelled) return;
