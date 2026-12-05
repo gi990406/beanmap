@@ -61,21 +61,32 @@ function unique(values) {
   return [...new Set(values)];
 }
 
+function kakaoPlaceIdOf(cafe) {
+  const directId = String(cafe?.kakaoId || cafe?.kakaoPlaceId || "").trim();
+  if (directId) return directId.replace(/^kakao-/, "");
+  const cafeId = String(cafe?.id || "");
+  return cafeId.startsWith("kakao-") ? cafeId.slice("kakao-".length) : "";
+}
+
 export function recommendCafes(cafes, favorites = [], favoriteCafes = {}, position = null, limit = 3, preferences = {}) {
-  const cafeByFavoriteId = new Map(cafes.map((cafe) => [`kakao-${cafe.kakaoPlaceId}`, cafe]));
+  const cafeByFavoriteId = new Map(cafes.flatMap((cafe) => {
+    const placeId = kakaoPlaceIdOf(cafe);
+    return placeId ? [[`kakao-${placeId}`, cafe]] : [];
+  }));
   const liked = favorites.map((id) => cafeByFavoriteId.get(id) || favoriteCafes[id]).filter(Boolean);
-  const savedPlaceIds = new Set(liked.map((cafe) => String(cafe.kakaoId || cafe.kakaoPlaceId || "")));
+  const savedPlaceIds = new Set(liked.map(kakaoPlaceIdOf).filter(Boolean));
   const favoriteAtmospheres = new Set(liked.flatMap((cafe) => terms(atmosphereValues(cafe))));
   const favoriteTastes = new Set(liked.flatMap((cafe) => terms(tasteValues(cafe))));
   const selectedAtmospheres = preferences.cafeAtmospheres || [];
   const selectedTastes = preferences.coffeeTastes || [];
   if (!favoriteAtmospheres.size && !favoriteTastes.size && !selectedAtmospheres.length && !selectedTastes.length) return [];
+  const normalizedPosition = position ? cafeCoordinates(position) : null;
 
   return cafes.flatMap((cafe) => {
-    if (savedPlaceIds.has(String(cafe.kakaoPlaceId))) return [];
-    const coordinates = position ? cafeCoordinates(cafe) : null;
-    const distanceMeters = position && coordinates ? metersBetween(position, coordinates) : null;
-    if (position && (!coordinates || distanceMeters > 10_000)) return [];
+    if (savedPlaceIds.has(kakaoPlaceIdOf(cafe))) return [];
+    const coordinates = normalizedPosition ? cafeCoordinates(cafe) : null;
+    const distanceMeters = normalizedPosition && coordinates ? metersBetween(normalizedPosition, coordinates) : null;
+    if (position && (!normalizedPosition || !coordinates || !Number.isFinite(distanceMeters) || distanceMeters > 10_000)) return [];
 
     const cafeAtmospheres = atmosphereValues(cafe);
     const cafeTastes = tasteValues(cafe);
@@ -90,12 +101,14 @@ export function recommendCafes(cafes, favorites = [], favoriteCafes = {}, positi
     if (!atmosphereMatches.length && !tasteMatches.length) return [];
 
     const distanceScore = distanceMeters === null ? 0 : Math.max(0, 2 - distanceMeters / 5_000);
+    const score = atmosphereMatches.length * 5 + tasteMatches.length * 3 + distanceScore;
+    if (!Number.isFinite(score)) return [];
     return [{
       ...cafe,
       distanceMeters,
       atmosphereMatches,
       tasteMatches,
-      score: atmosphereMatches.length * 5 + tasteMatches.length * 3 + distanceScore,
+      score,
     }];
   }).sort((first, second) => second.score - first.score
     || (first.distanceMeters ?? Infinity) - (second.distanceMeters ?? Infinity)).slice(0, limit);

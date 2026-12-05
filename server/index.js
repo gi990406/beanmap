@@ -18,6 +18,7 @@ const cafeBannerAdMinimumWidth = 600;
 const cafeBannerAdMaximumWidth = 12000;
 const cafeBannerAdMaximumHeight = 6000;
 const cafeBannerAdMinimumAspectRatio = 2;
+const openingHoursMaxBytes = 5 * 1024;
 const crowdReportRadiusMeters = 100;
 const crowdLocationAccuracyMeters = 50;
 const customerCoffeeTasteIds = new Set(["nutty", "chocolate", "fruity", "floral", "sweet", "bold"]);
@@ -496,6 +497,18 @@ function optionalText(value, label, maxLength = 500) {
   return text;
 }
 
+function openingHoursJson(value) {
+  if (value === null || value === "") return null;
+  if (typeof value !== "string" && !Array.isArray(value) && (!value || typeof value !== "object")) {
+    throw new HttpError(400, "영업 시간은 문자열, 목록 또는 요일별 객체로 입력해 주세요.");
+  }
+  const serialized = JSON.stringify(value);
+  if (Buffer.byteLength(serialized, "utf8") > openingHoursMaxBytes) {
+    throw new HttpError(400, "영업 시간은 5KB 이하로 입력해 주세요.");
+  }
+  return serialized;
+}
+
 function optionalHttpUrl(value, label, maxLength = 1000) {
   const text = optionalText(value, label, maxLength);
   if (!text) return "";
@@ -915,7 +928,10 @@ async function cafeBeans(cafeIds, { publicOnly = false, ownerUserId = null, incl
   if (!cafeIds.length) return result;
   const placeholders = cafeIds.map(() => "?").join(",");
   const visibility = publicOnly
-    ? "AND cb.status = 'active' AND b.status = 'published' AND c.status = 'published' AND u.status = 'active'"
+    ? `AND cb.status = 'active' AND b.status = 'published' AND c.status = 'published' AND u.status = 'active'
+       AND EXISTS (SELECT 1 FROM cafe_memberships public_membership
+         JOIN users public_owner ON public_owner.id = public_membership.user_id AND public_owner.status = 'active'
+         WHERE public_membership.cafe_id = cb.cafe_id AND public_membership.status = 'active')`
     : "";
   const linkState = publicOnly ? "" : includeInactive ? "" : "AND cb.status IN ('active', 'pending')";
   const ownership = ownerUserId === null ? "" : "AND b.owner_user_id = ?";
@@ -928,13 +944,6 @@ async function cafeBeans(cafeIds, { publicOnly = false, ownerUserId = null, incl
     ownerUserId === null ? cafeIds : [...cafeIds, ownerUserId],
   );
   for (const row of rows) {
-    if (publicOnly) {
-      const [activeOwners] = await pool.execute(
-        "SELECT 1 FROM cafe_memberships cm JOIN users u ON u.id = cm.user_id WHERE cm.cafe_id = ? AND cm.status = 'active' AND u.status = 'active' LIMIT 1",
-        [row.cafe_id],
-      );
-      if (!activeOwners.length) continue;
-    }
     result.get(String(row.cafe_id))?.push(mapBean(row, { linkStatus: row.link_status }));
   }
   return result;
@@ -1038,13 +1047,13 @@ async function crowdSummaries(placeIds) {
       : presence.count >= 3 ? "moderate" : null;
     const reportLevel = thresholdReached ? "busy" : leading?.level || null;
     return [String(placeId), {
-      level: reportCount > 0 ? reportLevel : presenceLevel,
+      level: thresholdReached || presenceThresholdReached ? "busy" : reportCount > 0 ? reportLevel : presenceLevel,
       reportCount,
       updatedAt: latest?.newestAt || null,
       presenceCount: presence.count,
       presenceUpdatedAt: presence.updatedAt ? new Date(presence.updatedAt).toISOString() : null,
       presenceThresholdReached,
-      source: reportCount > 0 ? "reports" : presence.count > 0 ? "presence" : null,
+      source: presenceThresholdReached && !thresholdReached ? "presence" : reportCount > 0 ? "reports" : presence.count > 0 ? "presence" : null,
       tableCount: cafeSettings.tableCount,
       crowdMultiplier: cafeSettings.crowdMultiplier,
       busyThreshold,
@@ -1190,7 +1199,11 @@ async function adminCafeRows(url) {
   const search = optionalText(url.searchParams.get("search"), "검색어", 120);
   const status = url.searchParams.get("status");
   if (search) {
-    filters.push("(c.place_name LIKE ? OR c.address LIKE ? OR c.kakao_place_id = ? OR u.email LIKE ?)");
+    filters.push(`(c.place_name LIKE ? OR c.address LIKE ? OR c.kakao_place_id = ? OR EXISTS (
+      SELECT 1 FROM cafe_memberships search_membership
+      JOIN users search_user ON search_user.id = search_membership.user_id
+      WHERE search_membership.cafe_id = c.id AND search_user.email LIKE ?
+    ))`);
     values.push(`%${search}%`, `%${search}%`, search, `%${search}%`);
   }
   if (["pending", "published", "hidden"].includes(status)) {
@@ -1199,12 +1212,19 @@ async function adminCafeRows(url) {
   }
   const where = filters.length ? `WHERE ${filters.join(" AND ")}` : "";
   const [rows] = await pool.execute(
-    `SELECT c.*, MAX(u.id) AS owner_user_id, MAX(u.display_name) AS owner_name, MAX(u.email) AS owner_email,
-     MAX(cm.status) AS membership_status,
+    `SELECT c.*, u.id AS owner_user_id, u.display_name AS owner_name, u.email AS owner_email,
+     cm.status AS membership_status,
      (SELECT COUNT(*) FROM cafe_beans cb WHERE cb.cafe_id = c.id AND cb.status = 'active') AS bean_count
-     FROM cafes c LEFT JOIN cafe_memberships cm ON cm.cafe_id = c.id
+     FROM cafes c
+     LEFT JOIN cafe_memberships cm ON cm.id = (
+       SELECT selected_membership.id FROM cafe_memberships selected_membership
+       WHERE selected_membership.cafe_id = c.id
+       ORDER BY CASE selected_membership.status WHEN 'active' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,
+         selected_membership.requested_at DESC, selected_membership.id DESC
+       LIMIT 1
+     )
      LEFT JOIN users u ON u.id = cm.user_id
-     ${where} GROUP BY c.id ORDER BY c.updated_at DESC LIMIT 200`,
+     ${where} ORDER BY c.updated_at DESC LIMIT 200`,
     values,
   );
   return rows.map((row) => mapCafe(row, {
@@ -1470,22 +1490,30 @@ async function handleApi(req, res) {
        WHERE b.status = 'published' ${filter} ORDER BY b.updated_at DESC LIMIT 100`,
       values,
     );
-    const output = await Promise.all(beans.map(async (bean) => {
-      const [cafes] = await pool.execute(
-        `SELECT DISTINCT c.* FROM cafes c JOIN cafe_beans cb ON cb.cafe_id = c.id AND cb.status = 'active'
+    const cafeByBean = new Map(beans.map((bean) => [String(bean.id), []]));
+    if (beans.length) {
+      const beanIds = beans.map((bean) => bean.id);
+      const placeholders = beanIds.map(() => "?").join(",");
+      const [relatedCafes] = await pool.execute(
+        `SELECT DISTINCT cb.bean_id AS linked_bean_id, c.* FROM cafes c
+         JOIN cafe_beans cb ON cb.cafe_id = c.id AND cb.status = 'active'
          JOIN cafe_memberships cm ON cm.cafe_id = c.id AND cm.status = 'active'
          JOIN users u ON u.id = cm.user_id AND u.status = 'active'
-         WHERE cb.bean_id = ? AND c.status = 'published' ORDER BY c.place_name`,
-        [bean.id],
+         WHERE cb.bean_id IN (${placeholders}) AND c.status = 'published'
+         ORDER BY c.place_name`,
+        beanIds,
       );
-      return { bean: mapBean(bean), cafes };
-    }));
-    const menus = await cafeMenus([...new Set(output.flatMap((item) => item.cafes.map((cafe) => cafe.id)))], { publicOnly: true });
-    const cafeIds = [...new Set(output.flatMap((item) => item.cafes.map((cafe) => cafe.id)))];
+      for (const row of relatedCafes) {
+        const { linked_bean_id: beanId, ...cafe } = row;
+        cafeByBean.get(String(beanId))?.push(cafe);
+      }
+    }
+    const cafeIds = [...new Set([...cafeByBean.values()].flat().map((cafe) => cafe.id))];
+    const menus = await cafeMenus(cafeIds, { publicOnly: true });
     const images = await cafeImageLists(cafeIds);
-    return json(res, 200, { beans: output.map(({ bean, cafes: relatedCafes }) => ({
-      ...bean,
-      cafes: relatedCafes.map((cafe) => mapCafe(cafe, {
+    return json(res, 200, { beans: beans.map((bean) => ({
+      ...mapBean(bean),
+      cafes: cafeByBean.get(String(bean.id)).map((cafe) => mapCafe(cafe, {
         menus: menus.get(String(cafe.id)) || [],
         images: images.get(String(cafe.id)) || [],
       })),
@@ -2058,7 +2086,7 @@ async function handleApi(req, res) {
         ? optionalText(body.intro, "카페 소개", 3000)
         : base.intro || "";
       const openingHours = Object.hasOwn(body, "openingHours")
-        ? body.openingHours === null || body.openingHours === "" ? null : JSON.stringify(body.openingHours)
+        ? openingHoursJson(body.openingHours)
         : base.opening_hours === null ? null : JSON.stringify(jsonValue(base.opening_hours, null));
       let tags = base.tags === null ? [] : jsonValue(base.tags, []);
       if (Object.hasOwn(body, "tags")) {
@@ -2307,7 +2335,8 @@ async function handleApi(req, res) {
     const body = await requestBody(req, 8 * 1024);
     const nextStatus = String(body.status || "");
     if (!["accepted", "declined", "ready", "completed"].includes(nextStatus)) throw new HttpError(400, "예약 상태를 확인해 주세요.");
-    const ownerNote = optionalText(body.ownerNote || "", "점주 메모", 1000);
+    const hasOwnerNote = Object.hasOwn(body, "ownerNote");
+    const ownerNote = hasOwnerNote ? optionalText(body.ownerNote, "점주 메모", 1000) : undefined;
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
@@ -2325,10 +2354,17 @@ async function handleApi(req, res) {
       };
       if (!currentStatus) throw new HttpError(404, "관리 중인 예약을 찾지 못했어요.");
       if (!allowedNext[currentStatus]?.includes(nextStatus)) throw new HttpError(409, "현재 상태에서는 이 단계로 변경할 수 없어요.");
-      await connection.execute(
-        "UPDATE cafe_reservations SET status = ?, owner_note = ? WHERE id = ?",
-        [nextStatus, ownerNote, reservationId],
-      );
+      if (hasOwnerNote) {
+        await connection.execute(
+          "UPDATE cafe_reservations SET status = ?, owner_note = ? WHERE id = ?",
+          [nextStatus, ownerNote, reservationId],
+        );
+      } else {
+        await connection.execute(
+          "UPDATE cafe_reservations SET status = ? WHERE id = ?",
+          [nextStatus, reservationId],
+        );
+      }
       await connection.commit();
     } catch (error) {
       await connection.rollback();
@@ -2672,7 +2708,7 @@ async function handleApi(req, res) {
     }
     if (body.openingHours !== undefined) {
       updates.push("opening_hours = ?");
-      values.push(body.openingHours === null || body.openingHours === "" ? null : JSON.stringify(body.openingHours));
+      values.push(openingHoursJson(body.openingHours));
     }
     if (body.tags !== undefined) {
       if (!Array.isArray(body.tags) || body.tags.length > 20) throw new HttpError(400, "카페 태그를 확인해 주세요.");
@@ -2747,6 +2783,11 @@ async function handleApi(req, res) {
     const cafeId = positiveId(adminLinkMatch[1], "카페");
     const beanId = positiveId(adminLinkMatch[2], "원두");
     if (req.method === "PUT") {
+      const [entities] = await pool.execute(
+        "SELECT c.id FROM cafes c JOIN beans b ON b.id = ? WHERE c.id = ? LIMIT 1",
+        [beanId, cafeId],
+      );
+      if (!entities[0]) throw new HttpError(404, "카페 또는 상품을 찾지 못했어요.");
       await pool.execute(
         `INSERT INTO cafe_beans (cafe_id, bean_id, status) VALUES (?, ?, 'active')
          ON DUPLICATE KEY UPDATE status = 'active'`,
@@ -2968,6 +3009,27 @@ async function ensureCustomerReviewsSchema() {
   await pool.query(definition);
 }
 
+async function ensurePaymentsSchema() {
+  await pool.query(`CREATE TABLE IF NOT EXISTS payments (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    order_reference VARCHAR(120) NOT NULL,
+    customer_user_id BIGINT UNSIGNED NULL,
+    provider VARCHAR(80) NOT NULL,
+    provider_transaction_id VARCHAR(180) NOT NULL,
+    amount_krw INT UNSIGNED NOT NULL,
+    status ENUM('pending', 'approved', 'cancelled', 'refund_requested', 'refunded', 'failed') NOT NULL,
+    admin_note VARCHAR(1000) NOT NULL DEFAULT '',
+    provider_payload JSON NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY payments_provider_transaction_unique (provider, provider_transaction_id),
+    KEY payments_status_created (status, created_at),
+    KEY payments_order_reference (order_reference),
+    CONSTRAINT payments_customer_fk FOREIGN KEY (customer_user_id) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
+}
+
 async function ensureRoadmapSchema() {
   await pool.query(`CREATE TABLE IF NOT EXISTS cafe_profile_changes (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -2995,7 +3057,7 @@ async function ensureRoadmapSchema() {
     ["cafes", "atmosphere_tags", "JSON NULL AFTER tags"],
     ["cafe_profile_changes", "atmosphere_tags", "JSON NULL AFTER tags"],
     ["beans", "product_type", "ENUM('beans', 'cold_brew') NOT NULL DEFAULT 'beans' AFTER name"],
-    ["beans", "description", "VARCHAR(3000) NOT NULL DEFAULT '' AFTER roaster"],
+    ["beans", "description", "TEXT NULL AFTER roaster"],
     ["beans", "aroma", "VARCHAR(500) NOT NULL DEFAULT '' AFTER description"],
     ["beans", "flavor", "VARCHAR(500) NOT NULL DEFAULT '' AFTER aroma"],
     ["beans", "volume_ml", "INT UNSIGNED NULL AFTER weight_grams"],
@@ -3006,6 +3068,15 @@ async function ensureRoadmapSchema() {
       [tableName, columnName],
     );
     if (!rows.length) await pool.query(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`);
+  }
+  const [descriptionColumns] = await pool.execute(
+    "SELECT DATA_TYPE, IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'beans' AND COLUMN_NAME = 'description' LIMIT 1",
+  );
+  if (descriptionColumns[0]?.IS_NULLABLE === "YES") {
+    await pool.execute("UPDATE beans SET description = '' WHERE description IS NULL");
+  }
+  if (descriptionColumns[0]?.DATA_TYPE !== "text" || descriptionColumns[0]?.IS_NULLABLE !== "NO") {
+    await pool.query("ALTER TABLE beans MODIFY COLUMN description TEXT NOT NULL");
   }
 
   await pool.query(`CREATE TABLE IF NOT EXISTS cafe_images (
@@ -3098,6 +3169,7 @@ async function start() {
   await ensureCafeMenusSchema();
   await ensureCafeBannerAdsSchema();
   await ensureCustomerReviewsSchema();
+  await ensurePaymentsSchema();
   await ensureRoadmapSchema();
   await pool.query("DELETE FROM crowd_reports WHERE created_at < UTC_TIMESTAMP() - INTERVAL 90 DAY");
   await pool.query("DELETE FROM auth_sessions WHERE expires_at <= UTC_TIMESTAMP()");

@@ -15,6 +15,8 @@
 
 고객 화면은 `http://localhost:5173`, 점주 페이지는 `http://localhost:5173/owner`, 관리자 페이지는 `http://localhost:5173/admin`에서 확인할 수 있습니다. API 상태는 `http://localhost:8787/api/health`에서 확인합니다. Kakao SDK 도메인과 API의 `WEB_ORIGIN`을 이 주소와 맞춰야 합니다. 관리자는 `.env`의 `ADMIN_ID`와 `ADMIN_PASSWORD`로 로그인하며, 이메일은 계정 연락처로 보관합니다. 처음 API가 시작될 때 `.env`의 `ADMIN_EMAIL`과 `ADMIN_PASSWORD`로 관리자 계정을 만듭니다. 계정이 이미 있으면 `ADMIN_ID`는 설정값으로 갱신하고 비밀번호는 덮어쓰지 않습니다. 기본 예시 아이디는 `admin`이며 실제 운영 전 `.env`에서 변경하세요.
 
+유틸리티 테스트는 `npm test`로 실행합니다.
+
 ### Android 앱
 
 Android 앱은 `android/`의 Kotlin + Jetpack Compose 프로젝트이며 고객용 5개 탭을 제공합니다. Android Studio에서 `android/` 폴더를 열고 JDK 17과 Gradle 9.6.0을 사용하도록 설정한 뒤 Gradle sync를 실행합니다. 이 저장소에는 Gradle Wrapper가 포함되어 있지 않습니다. 로컬 개발은 Android Emulator에서 `10.0.2.2:8787`을 BEANMAP API 주소로 사용합니다.
@@ -73,28 +75,28 @@ git pull --ff-only origin main
 bash ./scripts/deploy.sh
 ```
 
-스크립트는 작업 트리가 깨끗한지 확인하고, `origin/main`을 fast-forward로 반영합니다. 배포 전에 DB 백업을 만들고 `server/schema.sql`의 `CREATE TABLE IF NOT EXISTS` 선언을 기존 DB에도 적용한 뒤, 서비스를 빌드하고 Compose 헬스체크가 통과할 때까지 기다립니다. 명명된 MySQL 볼륨은 유지됩니다. 기존 컬럼을 변경하는 별도 SQL 마이그레이션이 추가된 경우에는 백업 후 해당 마이그레이션도 적용해야 합니다.
+스크립트는 실행 중인 자기 파일을 별도 임시 사본으로 보존한 뒤 작업 트리가 깨끗한지 확인하고 `origin/main`을 fast-forward로 반영합니다. 서비스 빌드 후 트래픽을 멈추고 DB 백업을 만든 다음 `server/schema.sql`의 누락 테이블을 보완하고 `server/migrations/*.sql`을 파일명 순서로 적용합니다. 적용한 마이그레이션 파일명은 `beanmap_schema_migrations`에 기록합니다. API·웹·Caddy 헬스체크가 통과하면 배포를 완료합니다. 배포 중 실패하면 이전 코드로 되돌리고, 새 버전 트래픽이 열리기 전이라면 사전 DB 백업도 복원합니다. 명명된 MySQL 볼륨은 유지됩니다.
 
 DB 백업을 만들고 복원할 스크립트는 `scripts/`에 있습니다. 백업에는 회원 정보와 점주가 제출한 문서가 포함될 수 있습니다. 기본 `backups/` 폴더에는 14일분을 보관하며, 폴더 권한은 소유자만 접근하도록 설정됩니다. 서버 장애에 대비해 생성된 파일을 접근이 제한된 암호화 저장소에도 복사하세요.
 
 DB 관리는 서버에서 아래 명령으로 접속합니다. MySQL은 서버 외부에서 직접 접속할 수 없습니다.
 
 ```sh
-docker compose --env-file .env.production -f docker-compose.prod.yml exec db sh -c 'exec mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE"'
+docker compose --env-file .env.production -f docker-compose.prod.yml exec db sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -u"$MYSQL_USER" "$MYSQL_DATABASE"'
 ```
 
 ```sh
 ./scripts/backup-db.sh
-./scripts/restore-db.sh backups/beanmap-YYYYMMDDTHHMMSSZ.sql.gz
+./scripts/restore-db.sh backups/beanmap-YYYYMMDDTHHMMSSZ-random.sql.gz
 ```
 
-복원 스크립트는 기존 DB 테이블을 백업 내용으로 바꾸기 전에 `RESTORE` 입력을 요구합니다. 자동 백업은 root cron에 등록할 수 있습니다. 예를 들어 저장소가 `/opt/beanmap`에 있을 때 매일 오전 3시에 실행하려면 `sudo crontab -e`에 아래 줄을 추가합니다.
+복원 스크립트는 먼저 백업 파일을 검증하고 `RESTORE` 입력을 받은 뒤 Caddy·API·웹을 멈춥니다. 기존 DB의 안전 백업을 별도로 만든 후 모든 기존 테이블과 뷰를 선택한 백업 내용으로 교체하고, 작업 전에 실행 중이던 서비스를 다시 시작합니다. 복원에 실패하면 안전 백업을 재적용하며, 이 복구도 실패하면 API·웹·Caddy를 멈춘 상태로 둡니다. 자동 백업은 root cron에 등록할 수 있습니다. 예를 들어 저장소가 `/opt/beanmap`에 있을 때 매일 오전 3시에 실행하려면 `sudo crontab -e`에 아래 줄을 추가합니다.
 
 ```cron
 0 3 * * * cd /opt/beanmap && ./scripts/backup-db.sh >> /var/log/beanmap-backup.log 2>&1
 ```
 
-MySQL 초기 스키마는 새 데이터 볼륨을 처음 만들 때 한 번 적용됩니다. 기존 DB를 가져오는 경우에는 데이터 백업을 먼저 만든 뒤 필요한 [마이그레이션 SQL](server/migrations/20261202-cafe-profile-changes.sql)을 적용하세요. 컨테이너를 제거할 때 `docker compose down -v`를 실행하면 DB와 Caddy 인증서 볼륨도 삭제되므로 운영 데이터가 있는 서버에서는 사용하지 마세요.
+MySQL 초기 스키마는 새 데이터 볼륨을 처음 만들 때 한 번 적용됩니다. 기존 DB를 가져오는 경우에도 배포 스크립트가 아직 적용되지 않은 마이그레이션을 자동 적용합니다. 운영 서버에서 수동 적용이 필요하면 API와 Caddy를 멈추고 DB 백업을 만든 뒤 `bash ./scripts/apply-migrations.sh`를 실행하세요. 컨테이너를 제거할 때 `docker compose down -v`를 실행하면 DB와 Caddy 인증서 볼륨도 삭제되므로 운영 데이터가 있는 서버에서는 사용하지 마세요.
 
 ### 역할과 데이터
 
@@ -114,24 +116,23 @@ MySQL 초기 스키마는 새 데이터 볼륨을 처음 만들 때 한 번 적�
 ### API 요약
 
 - GET /api/banners: 공개 승인된 배너와 카페 정보
+- GET /api/health: API와 DB 연결 상태
 - GET /api/owner/banner-ads, POST /api/owner/cafes/:id/banner-ads: 점주 배너 광고 조회·신청
 - GET /api/admin/banner-ads, PATCH /api/admin/banner-ads/:id: 관리자 배너 광고 검토·승인·반려
-- `POST /api/auth/login`, `POST /api/auth/register`, `POST /api/auth/register-owner`
+- `GET /api/auth/me`, `POST /api/auth/login`, `POST /api/auth/logout`, `POST /api/auth/register`, `POST /api/auth/register-owner`
 - `GET /api/my/preferences`, `PATCH /api/my/preferences`: 일반 회원 취향 조회·저장
 - `GET /api/reviews?targetType=cafe|bean|menu&targetId=...`, `POST /api/reviews`: 공개 리뷰 조회, 로그인한 일반 회원 리뷰 등록·수정
-- `GET /api/cafes/by-place?placeIds=...`, `GET /api/cafes/:id`, `GET /api/beans`
+- `GET /api/cafes`, `GET /api/cafes/by-place?placeIds=...`, `GET /api/cafes/:id`, `GET /api/beans`, `GET /api/beans/:id`
+- `POST /api/reservations`, `GET /api/my/reservations`, `PATCH /api/my/reservations/:id`: 예약 생성·조회·취소
 - `GET /api/places/search?query=...`: Android 앱의 Kakao 카페 장소 검색 프록시
 - `GET /api/crowd/status?placeIds=...`, `POST /api/crowd/reports`, `POST /api/crowd/presence`
-- `/api/owner/*`: 로그인한 점주의 카페·메뉴·원두 관리
-- `/api/admin/*`: 관리자 전용 회원·점주 요청·카페·원두·결제 관리
+- `/api/owner/*`: 로그인한 점주의 카페·메뉴·원두·예약 관리
+- `GET /api/admin/overview`, `GET /api/admin/payments`, `PATCH /api/admin/payments/:id`: 관리자 개요·결제 기록 관리
+- `/api/admin/*`: 관리자 전용 회원·점주 요청·카페·원두·배너 관리
 
 브라우저의 세션 쿠키는 HTTP 개발 환경에서 `COOKIE_SECURE=false`를 사용합니다. HTTPS 배포에서는 `COOKIE_SECURE=true`와 해당 배포 도메인의 `WEB_ORIGIN`을 설정해야 합니다. 로컬 개발에서는 Docker Compose가 API, 데이터베이스, 고객 Vite 앱을 함께 실행합니다.
 
-MySQL 초기 스키마는 새 데이터 볼륨을 만들 때 한 번 적용됩니다. 기존 볼륨은 API 시작 시 관리자 아이디 컬럼·인덱스, 회원 취향·리뷰 테이블, 손님 혼잡도 제보 테이블과 위치 확인 표시, 카페 혼잡도 설정 컬럼, 메뉴 테이블을 자동으로 준비합니다. 카페 정보 변경 요청 테이블이 아직 없는 기존 볼륨에는 [카페 정보 변경 마이그레이션](server/migrations/20261202-cafe-profile-changes.sql)을 적용하세요. 메뉴 테이블의 수동 적용 SQL은 [메뉴 마이그레이션](server/migrations/20261203-cafe-menus.sql)에 있습니다.
-
-```sh
-docker compose exec -T db sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE"' < server/migrations/20261202-cafe-profile-changes.sql
-```
+MySQL 초기 스키마는 새 데이터 볼륨을 만들 때 한 번 적용됩니다. 배포 스크립트는 기존 볼륨에도 `server/schema.sql`의 누락 테이블을 보완한 뒤 `server/migrations/`을 순서대로 적용합니다. 마이그레이션은 카페 정보 변경, 메뉴, 혼잡도, 결제 테이블과 원두 설명 컬럼 타입을 관리합니다. [결제 테이블·원두 설명 마이그레이션](server/migrations/20261205-payments-bean-description.sql)을 포함한 SQL 마이그레이션은 적용 이력 테이블에 기록됩니다. API 시작 시에도 결제 테이블을 확인하고 레거시 원두 설명 컬럼을 초기 스키마의 `TEXT` 타입으로 맞춥니다.
 
 ## Kakao Places 설정
 
