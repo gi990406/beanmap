@@ -25,14 +25,14 @@ services:
       - --caching-sha2-password-private-key-path=/mysql-private-key/private_key.pem
       - --caching-sha2-password-public-key-path=/mysql-public-key/public_key.pem
     ports:
-      - "${DB_PORT:-3306}:3306"
+      - "127.0.0.1:${DB_PORT:-3306}:3306"
     volumes:
       - beanmap_mysql:/var/lib/mysql
       - beanmap_mysql_private_key:/mysql-private-key:ro
       - beanmap_mysql_public_key:/mysql-public-key:ro
       - ./server/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysqladmin ping -h 127.0.0.1 -uroot --silent"]
       interval: 5s
       timeout: 4s
       retries: 20
@@ -60,7 +60,7 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
     ports:
-      - "${API_PORT:-8787}:8787"
+      - "127.0.0.1:${API_PORT:-8787}:8787"
     volumes:
       - beanmap_mysql_public_key:/mysql-public-key:ro
     depends_on:

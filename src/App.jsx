@@ -106,7 +106,9 @@ function writeTabToUrl(tab) {
   const url = new URL(window.location.href);
   if (tab === "explore") url.searchParams.delete("tab");
   else url.searchParams.set("tab", tab);
-  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  if (url.href !== window.location.href) {
+    window.history.pushState({ ...(window.history.state || {}), beanmapTab: tab }, "", `${url.pathname}${url.search}${url.hash}`);
+  }
 }
 
 const crowdLabels = { calm: "여유", moderate: "보통", busy: "혼잡" };
@@ -161,7 +163,6 @@ function relativeReportTime(value) {
 function CrowdStatus({ crowd, loading, error, compact = false }) {
   const tone = crowd?.level || "unknown";
   const reportOnly = !(Number(crowd?.tableCount) > 0);
-  const hasReports = Number(crowd?.reportCount || 0) > 0;
   const hasPresence = Number(crowd?.presenceCount || 0) > 0;
   const statusLabel = crowd?.level ? crowdLabels[crowd.level] || "확인 필요"
     : hasPresence ? "위치 신호 수집 중"
@@ -186,7 +187,7 @@ function CrowdStatus({ crowd, loading, error, compact = false }) {
         ? <small>혼잡 추정 기준 {crowd.tableCount}개 × {crowd.crowdMultiplier}대 = {crowd.busyThreshold}대</small>
         : <small>혼잡 기준 {crowd.tableCount}개 × {crowd.crowdMultiplier}명 = {crowd.busyThreshold}명</small>)}
       {crowd && reportOnly && <small>테이블 수 미등록 · 현장 제보만 반영</small>}
-      {freshnessAt && <small>{hasReports ? "최근 제보 · " : "최근 신호 · "}{relativeReportTime(freshnessAt)}</small>}
+      {freshnessAt && <small>{crowd?.source === "presence" ? "최근 신호 · " : "최근 제보 · "}{relativeReportTime(freshnessAt)}</small>}
     </span>
   </div>;
 }
@@ -449,6 +450,17 @@ function CustomerApp() {
   const [preferencesRevision, setPreferencesRevision] = useState(0);
 
   useEffect(() => {
+    const syncTabFromHistory = () => {
+      const tab = readInitialTab();
+      setPage(null);
+      setActiveTab(tab);
+      setPreviousTab(tab);
+    };
+    window.addEventListener("popstate", syncTabFromHistory);
+    return () => window.removeEventListener("popstate", syncTabFromHistory);
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     apiRequest("/auth/me").then(({ user }) => {
       if (cancelled) return;
@@ -576,8 +588,12 @@ function CustomerApp() {
     : null;
 
   useEffect(() => {
-    window.localStorage.setItem("beanmap:favorites", JSON.stringify(favorites));
-    window.localStorage.setItem("beanmap:favorite-cafes", JSON.stringify(favoriteCafes));
+    try {
+      window.localStorage.setItem("beanmap:favorites", JSON.stringify(favorites));
+      window.localStorage.setItem("beanmap:favorite-cafes", JSON.stringify(favoriteCafes));
+    } catch {
+      // Favorites stay available for the current session when storage is disabled or full.
+    }
   }, [favorites, favoriteCafes]);
 
   useEffect(() => {
@@ -669,7 +685,8 @@ function CustomerApp() {
     ...visibleCafes,
     ...cafes.map(toCustomerCafe),
   ], [currentCafe, visibleCafes, cafes]);
-  const crowd = useCrowdReports(crowdTargets);
+  const crowdStatusVisible = activeTab === "home" || activeTab === "explore" || page?.type === "cafe";
+  const crowd = useCrowdReports(crowdTargets, crowdStatusVisible);
   useCrowdPresence(crowdTargets, exploring && Boolean(mapLocation.position) && account?.role === "customer", crowd.crowds);
   return <div className="app-shell">
     <header className="topbar">

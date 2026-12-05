@@ -8,6 +8,7 @@ function Icon({ name, size = 20 }) {
     map: <><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z" /><path d="M9 3v15m6-12v15" /></>,
     search: <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5" /></>,
     pin: <><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="2.5" /></>,
+    arrow: <><path d="M5 12h14" /><path d="m13 6 6 6-6 6" /></>,
   };
   return <svg {...shared}>{paths[name]}</svg>;
 }
@@ -99,7 +100,6 @@ export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = 
     loadKakaoMaps().then((kakao) => {
       if (!active) return;
       setMapsApi(kakao);
-      setStatus("ready");
     }).catch(() => {
       if (active) setStatus("error");
     });
@@ -109,32 +109,45 @@ export default function KakaoMapScene({ cafes, selectedId, onSelect, expanded = 
   useEffect(() => {
     if (!mapsApi || !containerRef.current) return undefined;
 
+    setMapInstance(null);
+    let map = null;
+    let observer = null;
+    let relayout = null;
+    let resizeListenerAdded = false;
     try {
       const { latitude, longitude } = initialCenterRef.current;
-      const map = new mapsApi.maps.Map(containerRef.current, {
+      map = new mapsApi.maps.Map(containerRef.current, {
         center: new mapsApi.maps.LatLng(latitude, longitude),
         level: 5,
       });
       mapRef.current = map;
       setMapInstance(map);
+      setStatus("ready");
 
-      const relayout = () => map.relayout();
-      const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(relayout) : null;
+      relayout = () => map.relayout();
+      observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(relayout) : null;
       observer?.observe(containerRef.current);
       window.addEventListener("resize", relayout);
+      resizeListenerAdded = true;
 
       return () => {
         observer?.disconnect();
-        window.removeEventListener("resize", relayout);
+        if (resizeListenerAdded && relayout) window.removeEventListener("resize", relayout);
         overlaysRef.current.forEach((overlay) => overlay.setMap(null));
         overlaysRef.current = [];
         mapRef.current = null;
       };
     } catch {
+      observer?.disconnect();
+      if (resizeListenerAdded && relayout) window.removeEventListener("resize", relayout);
+      overlaysRef.current.forEach((overlay) => overlay.setMap(null));
+      overlaysRef.current = [];
+      mapRef.current = null;
+      setMapInstance(null);
       setStatus("error");
       return undefined;
     }
-  }, [mapsApi]);
+  }, [mapsApi, retryCount]);
 
   useEffect(() => {
     if (!mapsApi || !mapInstance) return undefined;

@@ -33,6 +33,7 @@ export function useForegroundLocation(enabled, once = false) {
     let disposed = false;
     let watchId = null;
     let acquired = false;
+    let permissionDenied = false;
 
     function stopWatching() {
       if (watchId !== null) navigator.geolocation.clearWatch(watchId);
@@ -40,7 +41,7 @@ export function useForegroundLocation(enabled, once = false) {
     }
 
     function startWatching() {
-      if (disposed || (once && acquired) || watchId !== null || document.visibilityState === "hidden") return;
+      if (disposed || permissionDenied || (once && acquired) || watchId !== null || document.visibilityState === "hidden") return;
       setState((current) => ({ status: "requesting", position: current.position, error: "" }));
       try {
         watchId = navigator.geolocation.watchPosition(({ coords }) => {
@@ -64,6 +65,7 @@ export function useForegroundLocation(enabled, once = false) {
           if (disposed) return;
           stopWatching();
           const status = error.code === error.PERMISSION_DENIED ? "denied" : "unavailable";
+          permissionDenied = status === "denied";
           setState({ status, position: null, error: locationErrorMessage(error) });
         }, { enableHighAccuracy: true, maximumAge: 30_000, timeout: 15_000 });
       } catch {
@@ -74,7 +76,11 @@ export function useForegroundLocation(enabled, once = false) {
     function handleVisibilityChange() {
       if (document.visibilityState === "hidden") {
         stopWatching();
-        if (!once || !acquired) setState({ status: "paused", position: null, error: "" });
+        if (!once || !acquired) {
+          setState((current) => current.status === "denied"
+            ? current
+            : { ...current, status: "paused", error: "" });
+        }
       } else {
         startWatching();
       }

@@ -1,4 +1,4 @@
-export const kakaoMapKey = import.meta.env.VITE_KAKAO_MAP_KEY?.trim() || "";
+export const kakaoMapKey = import.meta.env?.VITE_KAKAO_MAP_KEY?.trim() || "";
 
 // Kakao Places does not expose a franchise flag, so exclude known chain names here.
 const franchiseCafeBrands = [
@@ -37,9 +37,21 @@ const normalizePlaceName = (value) => String(value || "")
 
 const normalizedFranchiseCafeBrands = franchiseCafeBrands.map(normalizePlaceName);
 
+function isStoreBranchSuffix(value) {
+  return /^(?:[가-힣]{1,8}(?:점|지점|역점|본점|매장)|[0-9]+(?:호점|점)|(?:[a-z0-9]{1,16})?(?:store|branch))$/.test(value);
+}
+
 export function isFranchiseCafe(placeName) {
   const normalizedName = normalizePlaceName(placeName);
-  return normalizedName.length > 0 && normalizedFranchiseCafeBrands.some((brand) => normalizedName.includes(brand));
+  if (!normalizedName) return false;
+  return normalizedFranchiseCafeBrands.some((brand) => {
+    const brandIndex = normalizedName.indexOf(brand);
+    if (brandIndex < 0) return false;
+    const suffix = normalizedName.slice(brandIndex + brand.length);
+    if (!suffix) return true;
+    if (brand === "커피베이" && /^(?:커리|커피|베이커리|카페|로스터리)/.test(suffix)) return false;
+    return isStoreBranchSuffix(suffix);
+  });
 }
 
 let kakaoMapsPromise;
@@ -87,6 +99,16 @@ export function normalizeKakaoPlace(place) {
   const address = place.address_name || place.road_address_name || "주소 정보 없음";
   const kakaoCategory = place.category_name || place.category_group_name || "";
   const distanceMeters = Number(place.distance);
+  const coordinate = (value, minimum, maximum) => {
+    if (value === null || value === undefined || String(value).trim() === "") return null;
+    const number = Number(value);
+    return Number.isFinite(number) && number >= minimum && number <= maximum ? number : null;
+  };
+  const latitude = coordinate(place.y, -90, 90);
+  const longitude = coordinate(place.x, -180, 180);
+  const fallbackPlaceUrl = latitude !== null && longitude !== null
+    ? `https://map.kakao.com/link/map/${encodeURIComponent(place.place_name || "카페")},${place.y},${place.x}`
+    : `https://map.kakao.com/link/search/${encodeURIComponent(place.place_name || "카페")}`;
 
   return {
     id: `kakao-${place.id}`,
@@ -100,9 +122,9 @@ export function normalizeKakaoPlace(place) {
     address,
     roadAddress: place.road_address_name || "",
     phone: place.phone || "",
-    placeUrl: place.place_url || `https://map.kakao.com/link/map/${encodeURIComponent(place.place_name || "카페")},${place.y},${place.x}`,
-    latitude: Number(place.y),
-    longitude: Number(place.x),
+    placeUrl: place.place_url || fallbackPlaceUrl,
+    latitude,
+    longitude,
     distance: Number.isFinite(distanceMeters) && distanceMeters > 0
       ? distanceMeters < 1000 ? `${distanceMeters}m` : `${(distanceMeters / 1000).toFixed(1)}km`
       : "",

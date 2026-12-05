@@ -40,22 +40,28 @@ export function useCrowdPresence(cafes, active = true, crowds = {}) {
   ), [cafes, eligiblePlaceIdsKey]);
   const locationsRef = useRef(locations);
   locationsRef.current = locations;
+  const lastPositionRef = useRef(null);
+  const rematchRef = useRef(null);
   const [status, setStatus] = useState("off");
   const [error, setError] = useState("");
 
   useEffect(() => {
     if (!active) {
+      lastPositionRef.current = null;
+      rematchRef.current = null;
       setStatus("off");
       setError("");
       return undefined;
     }
 
     if (!navigator.geolocation) {
+      rematchRef.current = null;
       setStatus("error");
       setError("이 브라우저에서는 기기 위치를 사용할 수 없어요.");
       return undefined;
     }
     if (!window.isSecureContext) {
+      rematchRef.current = null;
       setStatus("error");
       setError("보안 연결(HTTPS)에서 위치 추정을 사용할 수 있어요.");
       return undefined;
@@ -65,6 +71,7 @@ export function useCrowdPresence(cafes, active = true, crowds = {}) {
     let watchId = null;
     let heartbeatId = null;
     let requestQueue = Promise.resolve();
+    const pendingPlaceIds = new Set();
     let lastSentPlaceId;
     let lastSentAt = 0;
     let currentPlaceId = null;
@@ -72,9 +79,20 @@ export function useCrowdPresence(cafes, active = true, crowds = {}) {
 
     function sendPresence(placeId, location) {
       const now = Date.now();
-      if (lastSentPlaceId === placeId && now - lastSentAt < heartbeatMs - 1_000) return;
-      lastSentPlaceId = placeId;
-      lastSentAt = now;
+      const pendingKey = placeId === null ? "" : placeId;
+      if (lastSentPlaceId === placeId && now - lastSentAt < heartbeatMs - 1_000) {
+        if (!disposed && currentPlaceId === placeId) {
+          setStatus(placeId ? "tracking" : "searching");
+          setError("");
+        }
+        return;
+      }
+      if (pendingPlaceIds.has(pendingKey)) return;
+      pendingPlaceIds.add(pendingKey);
+      if (!disposed) {
+        setStatus(placeId ? "starting" : "searching");
+        setError("");
+      }
       const body = { placeId };
       if (placeId && location) body.location = location;
       requestQueue = requestQueue.catch(() => {}).then(() => apiRequest("/crowd/presence", {
@@ -82,30 +100,33 @@ export function useCrowdPresence(cafes, active = true, crowds = {}) {
         body,
       })).then((result) => {
         if (result?.accepted === false) {
-          if (!disposed) setStatus("searching");
+          if (!disposed && currentPlaceId === placeId) setStatus("searching");
           return;
         }
-        if (!disposed && placeId && currentPlaceId === placeId && document.visibilityState === "visible") {
-          setStatus("tracking");
+        lastSentPlaceId = placeId;
+        lastSentAt = Date.now();
+        if (!disposed && currentPlaceId === placeId && document.visibilityState === "visible") {
+          setStatus(placeId ? "tracking" : "searching");
           setError("");
         }
       });
-      void requestQueue.catch((requestError) => {
-        if (disposed || document.visibilityState === "hidden") return;
-        setStatus("error");
-        setError(requestError.message || "위치 기반 혼잡도 신호를 전송하지 못했어요.");
-      });
+      requestQueue = requestQueue.catch((requestError) => {
+        if (!disposed && document.visibilityState !== "hidden" && currentPlaceId === placeId) {
+          setStatus("error");
+          setError(requestError.message || "위치 기반 혼잡도 신호를 전송하지 못했어요.");
+        }
+      }).finally(() => pendingPlaceIds.delete(pendingKey));
     }
 
     function matchCafe(position) {
+      lastPositionRef.current = position;
       const { latitude, longitude, accuracy } = position.coords;
       if (!Number.isFinite(latitude) || !Number.isFinite(longitude)
         || !Number.isFinite(accuracy) || accuracy < 0 || accuracy > accuracyLimitMeters) {
         currentPlaceId = null;
         currentLocation = null;
         sendPresence(null, null);
-        setStatus("searching");
-        setError("");
+        lastPositionRef.current = null;
         return;
       }
 
@@ -119,9 +140,13 @@ export function useCrowdPresence(cafes, active = true, crowds = {}) {
       currentPlaceId = nearest && nearest.distance + accuracy <= radiusMeters ? nearest.placeId : null;
       currentLocation = positionLocation;
       sendPresence(currentPlaceId, currentLocation);
-      setStatus(currentPlaceId ? "tracking" : "searching");
-      setError("");
     }
+
+    rematchRef.current = () => {
+      if (!disposed && document.visibilityState === "visible" && lastPositionRef.current) {
+        matchCafe(lastPositionRef.current);
+      }
+    };
 
     function startWatching() {
       if (disposed || watchId !== null || document.visibilityState === "hidden") return;
@@ -131,6 +156,7 @@ export function useCrowdPresence(cafes, active = true, crowds = {}) {
           if (disposed) return;
           currentPlaceId = null;
           currentLocation = null;
+          lastPositionRef.current = null;
           sendPresence(null, null);
           setStatus("error");
           setError(locationError.code === locationError.PERMISSION_DENIED
@@ -150,6 +176,7 @@ export function useCrowdPresence(cafes, active = true, crowds = {}) {
       watchId = null;
       currentPlaceId = null;
       currentLocation = null;
+      lastPositionRef.current = null;
       sendPresence(null, null);
     }
 
@@ -177,15 +204,21 @@ export function useCrowdPresence(cafes, active = true, crowds = {}) {
       if (watchId !== null) navigator.geolocation.clearWatch(watchId);
       if (heartbeatId !== null) window.clearInterval(heartbeatId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
-      if (lastSentPlaceId) {
+      if (lastSentPlaceId || currentPlaceId || pendingPlaceIds.size) {
         requestQueue = requestQueue.catch(() => {}).then(() => apiRequest("/crowd/presence", {
           method: "POST",
           body: { placeId: null },
         }));
         void requestQueue.catch(() => {});
       }
+      lastPositionRef.current = null;
+      rematchRef.current = null;
     };
   }, [active]);
+
+  useEffect(() => {
+    if (active) rematchRef.current?.();
+  }, [active, locations]);
 
   return { enabled: active, status: active ? status : "off", error: active ? error : "" };
 }

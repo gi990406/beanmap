@@ -31,24 +31,71 @@ export function mergeCafeResults(catalog, places, { query, filter, center }) {
   const terms = query.trim().toLowerCase().split(/\s+/).filter((term) => !/^(카페|cafe|café)$/.test(term))
     .map((term) => term.replace(/[^\p{L}\p{N}]+/gu, "")).filter(Boolean);
   const refinement = filter === "전체" ? "" : filter.toLowerCase();
-  const matching = catalog.flatMap((cafe) => {
+  const matchCatalogCafe = (cafe) => {
     const searchText = [cafe.name, cafe.address, cafe.roadAddress, cafe.description, cafe.category, ...(cafe.tags || []), ...(cafe.atmosphereTags || [])].join(" ").toLowerCase();
     const words = searchText.replace(/[^\p{L}\p{N}]+/gu, "");
-    if (terms.some((term) => !words.includes(term)) || (refinement && !searchText.includes(refinement))) return [];
+    if (terms.some((term) => !words.includes(term)) || (refinement && !searchText.includes(refinement))) return null;
     const coordinates = cafeCoordinates(cafe);
     const distance = center && coordinates ? distanceMeters(center, coordinates) : null;
-    if (center && (distance === null || distance > CAFE_SEARCH_RADIUS)) return [];
-    return [{ cafe, distance }];
+    if (center && (!Number.isFinite(distance) || distance > CAFE_SEARCH_RADIUS)) return null;
+    return { cafe, distance };
+  };
+  const matching = catalog.flatMap((cafe) => {
+    const result = matchCatalogCafe(cafe);
+    return result ? [result] : [];
   }).sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
+  const hasUsefulValue = (key, value) => value !== null && value !== undefined && value !== ""
+    && !(Array.isArray(value) && !value.length)
+    && !(typeof value === "number" && !Number.isFinite(value))
+    && !(key === "name" && value === "이름 없는 장소")
+    && !(key === "address" && value === "주소 정보 없음");
 
-  // Kakao may know a name/address alias that wasn't present in the saved profile.
   const registered = new Map();
+  const matchingByPlaceId = new Map();
   for (const { cafe, distance } of matching) {
-    registered.set(cafe.id, { ...cafe, distance: distance === null ? cafe.distance
+    registered.set(String(cafe.id), { ...cafe, distance: distance === null ? cafe.distance
       : distance < 1000 ? `${Math.round(distance)}m` : `${(distance / 1000).toFixed(1)}km` });
+    const kakaoId = String(cafe.kakaoId || cafe.kakaoPlaceId || "");
+    if (kakaoId) matchingByPlaceId.set(kakaoId, { cafe, distance });
   }
+  const excludedLinkedPlaceIds = new Set();
   for (const place of places) {
-    if (place.beanmapCafeId) registered.set(place.id, { ...registered.get(place.id), ...place, distance: place.distance || registered.get(place.id)?.distance || "" });
+    if (!place.beanmapCafeId) continue;
+    const kakaoId = String(place.kakaoId || place.kakaoPlaceId || "");
+    const catalogMatch = matchingByPlaceId.get(kakaoId);
+    const sameCatalogCafe = catalogMatch
+      && String(catalogMatch.cafe.beanmapCafeId || catalogMatch.cafe.id) === String(place.beanmapCafeId);
+    const profile = place.beanmapProfile;
+    const sameProfileCafe = profile && String(profile.id) === String(place.beanmapCafeId);
+    const matched = sameCatalogCafe ? catalogMatch : sameProfileCafe ? matchCatalogCafe(profile) : null;
+    if (!matched) {
+      excludedLinkedPlaceIds.add(String(place.id));
+      continue;
+    }
+
+    const base = registered.get(String(matched.cafe.id)) || place;
+    const merged = { ...base };
+    for (const [key, value] of Object.entries(place)) {
+      if (!hasUsefulValue(key, value)) continue;
+      if (key === "beanmapProfile" && typeof value === "object" && !Array.isArray(value)) {
+        const profile = { ...(merged.beanmapProfile || {}) };
+        for (const [profileKey, profileValue] of Object.entries(value)) {
+          if (!hasUsefulValue(profileKey, profileValue)) continue;
+          profile[profileKey] = profileValue;
+        }
+        merged.beanmapProfile = profile;
+        continue;
+      }
+      merged[key] = value;
+    }
+    merged.id = place.id;
+    merged.beanmapCafeId = place.beanmapCafeId;
+    const distance = matched.distance === null
+      ? (place.distance || base.distance || "")
+      : matched.distance < 1000 ? `${Math.round(matched.distance)}m` : `${(matched.distance / 1000).toFixed(1)}km`;
+    merged.distance = distance;
+    registered.set(String(place.id), merged);
   }
-  return [...registered.values(), ...places.filter((place) => !registered.has(place.id))];
+  return [...registered.values(), ...places.filter((place) => !registered.has(String(place.id))
+    && !excludedLinkedPlaceIds.has(String(place.id)))];
 }
