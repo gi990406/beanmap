@@ -1891,8 +1891,45 @@ async function handleApi(req, res) {
       "WHERE cm.cafe_id = c.id AND cm.status = 'active') LIMIT 1",
       [placeId],
     );
-    if (!cafeRows[0]) throw new HttpError(404, "위치 확인을 위해 공개 승인된 카페만 혼잡도를 제보할 수 있어요.");
-    const cafeLocation = coordinatePair(cafeRows[0], "카페");
+    let cafeLocation;
+    if (cafeRows[0]) {
+      cafeLocation = coordinatePair(cafeRows[0], "카페");
+    } else {
+      const apiKey = String(process.env.KAKAO_REST_API_KEY || "").trim();
+      if (!apiKey) throw new HttpError(503, "카페 위치를 확인할 수 없어요. 잠시 후 다시 시도해 주세요.");
+      recordAuthRateLimit(
+        `crowd-place-check:ip:${clientAddress(req)}`,
+        30,
+        60_000,
+        "제보 요청이 많아요. 잠시 후 다시 시도해 주세요.",
+      );
+      const placeName = requiredText(body.place?.name, "카페 이름", 180);
+      const placeHint = coordinatePair(body.place, "카페");
+      const params = new URLSearchParams({
+        query: placeName,
+        category_group_code: "CE7",
+        page: "1",
+        size: "15",
+        x: String(placeHint.longitude),
+        y: String(placeHint.latitude),
+        sort: "distance",
+      });
+      let kakaoResponse;
+      try {
+        kakaoResponse = await fetch(`https://dapi.kakao.com/v2/local/search/keyword.json?${params}`, {
+          headers: { Authorization: `KakaoAK ${apiKey}` },
+          signal: AbortSignal.timeout(8000),
+        });
+      } catch {
+        throw new HttpError(502, "카페 위치 확인에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.");
+      }
+      if (kakaoResponse.status === 429) throw new HttpError(429, "카페 위치 확인 요청이 많아요. 잠시 후 다시 시도해 주세요.");
+      if (!kakaoResponse.ok) throw new HttpError(502, "카페 위치 확인 설정을 확인해 주세요.");
+      const results = await kakaoResponse.json();
+      const matchedPlace = (results.documents || []).find((document) => String(document.id) === placeId);
+      if (!matchedPlace) throw new HttpError(404, "카카오 지도에서 카페 위치를 확인할 수 없어요. 다시 검색해 주세요.");
+      cafeLocation = coordinatePair({ latitude: matchedPlace.y, longitude: matchedPlace.x }, "카페");
+    }
     if (distanceMeters(currentLocation, cafeLocation) > crowdReportRadiusMeters) {
       throw new HttpError(403, "카페에서 100m 안에 있을 때만 혼잡도를 제보할 수 있어요.");
     }

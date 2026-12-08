@@ -64,11 +64,20 @@ export function useCrowdReports(cafes, enabled = true) {
     };
   }, [placeIds, enabled]);
 
-  async function submitReport(placeId, level, location) {
+  async function submitReport(placeId, level, location, cafe) {
     const normalizedId = String(placeId || "").trim();
     const response = await apiRequest("/crowd/reports", {
       method: "POST",
-      body: { placeId: normalizedId, level, location },
+      body: {
+        placeId: normalizedId,
+        level,
+        location,
+        place: {
+          name: cafe?.name || "",
+          latitude: cafe?.latitude,
+          longitude: cafe?.longitude,
+        },
+      },
     });
     reportRevisionRef.current += 1;
     if (response.crowd) {
